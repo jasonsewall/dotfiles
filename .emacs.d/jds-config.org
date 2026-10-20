@@ -1693,6 +1693,38 @@ venv; falls back to plain =executable-find= otherwise.
     (setf (alist-get 'python-ts-mode apheleia-mode-alist) 'ruff))
 #+end_src
 
+**** apheleia for LaTeX (latexindent)
+
+Mirrors =make format= in the paper repos: =latexindent= with the
+project's =latexindent.yaml=, then collapse trailing blank lines.
+Two gotchas, both from testing against =make check-format=:
+
+- Don't pass =-s= (silent also silences the formatted output on
+  stdout; it's only safe with =-w=).
+- Use =input= (a temp file with the buffer's extension) rather than
+  stdin. Stdin gives different results on files with preamble
+  =\lstdefinestyle= blocks, which would disagree with the pre-commit
+  hook.
+
+The =-l= flag is only passed when a =latexindent.yaml= is found above
+the buffer, so other TeX files get latexindent's defaults.
+
+#+begin_src emacs-lisp
+  (with-eval-after-load 'apheleia
+    (setf (alist-get 'jds-latexindent apheleia-formatters)
+          '("latexindent" "--logfile=/dev/null"
+            (when-let ((root (locate-dominating-file default-directory
+                                                     "latexindent.yaml")))
+              (concat "-l=" (expand-file-name "latexindent.yaml" root)))
+            input))
+    (setf (alist-get 'jds-tex-trailing-nl apheleia-formatters)
+          '("perl" "-0pe" "s/\\n+\\z/\\n/"))
+    (setf (alist-get 'LaTeX-mode apheleia-mode-alist)
+          '(jds-latexindent jds-tex-trailing-nl)))
+
+  (add-hook 'LaTeX-mode-hook #'apheleia-mode)
+#+end_src
+
 **** flymake-mypy and a small ty backend
 
 =flymake-mypy= runs mypy as a flymake checker. =pet= makes sure the
@@ -1806,7 +1838,8 @@ links — useful in docs-heavy projects. Install:
     :custom
     (markdown-fontify-code-blocks-natively t)
     (markdown-header-scaling t)
-    (markdown-hide-urls nil))
+    (markdown-hide-urls nil)
+    (markdown-command "pandoc --standalone --css ~/.pandoc/preview.css"))
 
   (use-package pandoc-mode
     :straight t)

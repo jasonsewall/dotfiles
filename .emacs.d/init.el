@@ -144,7 +144,8 @@ into their parent. Returns nil if the section can't be found."
 
 (use-package exec-path-from-shell
   :straight t
-  :if (memq window-system '(mac ns x))
+  :if (or (memq window-system '(mac ns x pgtk pure-gtk))
+          (daemonp))
   :config
   (dolist (var '("PATH"
                  "MANPATH"
@@ -1027,6 +1028,20 @@ With prefix arg, re-check even if already reported this session."
   ;; python-ts-mode buffers route to it).
   (setf (alist-get 'python-ts-mode apheleia-mode-alist) 'ruff))
 
+(with-eval-after-load 'apheleia
+  (setf (alist-get 'jds-latexindent apheleia-formatters)
+        '("latexindent" "--logfile=/dev/null"
+          (when-let ((root (locate-dominating-file default-directory
+                                                   "latexindent.yaml")))
+            (concat "-l=" (expand-file-name "latexindent.yaml" root)))
+          input))
+  (setf (alist-get 'jds-tex-trailing-nl apheleia-formatters)
+        '("perl" "-0pe" "s/\\n+\\z/\\n/"))
+  (setf (alist-get 'LaTeX-mode apheleia-mode-alist)
+        '(jds-latexindent jds-tex-trailing-nl)))
+
+(add-hook 'LaTeX-mode-hook #'apheleia-mode)
+
 (use-package flymake-mypy
   :straight (flymake-mypy :type git :host github :repo "com4/flymake-mypy")
   :hook (python-base-mode . flymake-mypy-enable))
@@ -1110,7 +1125,8 @@ With prefix arg, re-check even if already reported this session."
   :custom
   (markdown-fontify-code-blocks-natively t)
   (markdown-header-scaling t)
-  (markdown-hide-urls nil))
+  (markdown-hide-urls nil)
+  (markdown-command "pandoc --standalone --css ~/.pandoc/preview.css"))
 
 (use-package pandoc-mode
   :straight t)
@@ -1186,9 +1202,10 @@ With prefix arg, re-check even if already reported this session."
 
 (use-package plantuml-mode
   :straight t
-  :init (progn
-    (setq plantuml-executable-path "/usr/bin/plantuml")
-    (setq plantuml-default-exec-mode 'executable)))
+  :init
+  (setq plantuml-executable-path (or (executable-find "plantuml")
+                                     "plantuml")
+        plantuml-default-exec-mode 'executable))
 
 (use-package lua-mode
   :straight t
