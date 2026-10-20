@@ -934,6 +934,11 @@ _k_: previous error    _l_: last error
   :config (progn (setq TeX-PDF-mode t)
 	   (add-hook 'LaTeX-mode-hook '(lambda () (flyspell-mode 1)))))
 
+(use-package reftex
+  :straight (:type built-in)
+  :hook (LaTeX-mode . turn-on-reftex)
+  :custom (reftex-plug-into-AUCTeX t))
+
 (use-package sly
   :straight t
   :custom

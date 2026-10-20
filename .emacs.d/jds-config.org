@@ -1561,6 +1561,20 @@ Add a hydra for navigating compilation logs
     :config (progn (setq TeX-PDF-mode t)
 		   (add-hook 'LaTeX-mode-hook '(lambda () (flyspell-mode 1)))))
 #+end_src
+
+RefTeX (built in) handles =\ref=, =\cite= and label completion. It is
+enabled via =LaTeX-mode-hook= rather than inside the AUCTeX =:config= so it
+applies to the first TeX buffer too, and =reftex-plug-into-AUCTeX= makes
+AUCTeX's =C-c C-m \ref= / =\cite= insertion use RefTeX. Bibliography
+files are found from the document's =\bibliography{}= line. Keys:
+=C-c )= insert =\ref=, =C-c [= insert =\cite=, =C-c = = table of contents.
+
+#+begin_src emacs-lisp
+  (use-package reftex
+    :straight (:type built-in)
+    :hook (LaTeX-mode . turn-on-reftex)
+    :custom (reftex-plug-into-AUCTeX t))
+#+end_src
 *** Common Lisp
 =sly= is a maintained fork of =slime= with a nicer UX.
 #+begin_src emacs-lisp
