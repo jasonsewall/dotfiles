@@ -1,0 +1,5 @@
+[user]
+	name = Jason Sewall
+	email = jasonsewall@gmail.com
+[core]
+	excludesfile = ~/.gitignore

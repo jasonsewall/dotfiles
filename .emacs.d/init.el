@@ -82,6 +82,9 @@ into their parent. Returns nil if the section can't be found."
 
 (straight-use-package 'use-package)
 
+(straight-use-package
+ '(org :host github :repo "emacs-straight/org-mode"))
+
 (require 'server)
 (unless (server-running-p)
   (server-start))
@@ -770,7 +773,27 @@ point reaches the beginning or end of the buffer, stop there."
   :after multiple-cursors
   :bind (:map mc/keymap
          ("C-s" . phi-search)
-         ("C-r" . phi-search-backward)))
+         ("C-r" . phi-search-backward))
+  :config
+  ;; phi-search remembers the (window . buffer) it was started from.  If
+  ;; that window gets deleted while the prompt is open, every phi-search
+  ;; command -- including RET and C-g -- errors with "target window is
+  ;; deleted", so the minibuffer can't be exited.  Before each command in
+  ;; the prompt, point the search at a live window instead.
+  (defun my/phi-search-repair-target ()
+    (when (and phi-search--target
+               (not (window-live-p (car phi-search--target))))
+      (let* ((buf (cdr phi-search--target))
+             (win (or (and (buffer-live-p buf) (get-buffer-window buf))
+                      (let ((w (minibuffer-selected-window)))
+                        (and (window-live-p w) w))
+                      (next-window (minibuffer-window) 'nomini))))
+        (setcar phi-search--target win)
+        (unless (buffer-live-p buf)
+          (setcdr phi-search--target (window-buffer win))))))
+  (add-hook 'phi-search-hook
+            (lambda ()
+              (add-hook 'pre-command-hook #'my/phi-search-repair-target nil t))))
 
 (use-package yasnippet
   :straight t
@@ -1101,6 +1124,227 @@ With prefix arg, re-check even if already reported this session."
 
 (add-hook 'python-base-mode-hook #'jds/enable-ty-flymake)
 
+(defun my/cargo-workspace-root-p (dir)
+  (let ((toml (expand-file-name "Cargo.toml" dir)))
+    (and (file-exists-p toml)
+         (with-temp-buffer
+           (insert-file-contents toml)
+           (re-search-forward "^\\[workspace\\]" nil t)))))
+
+(defun my/cargo-root (dir)
+  "Cargo workspace root above DIR, else its nearest crate root, else nil."
+  (or (locate-dominating-file dir #'my/cargo-workspace-root-p)
+      (locate-dominating-file dir "Cargo.toml")))
+
+(defun my/project-try-cargo (dir)
+  (when (derived-mode-p 'rustic-mode 'rust-mode 'rust-ts-mode)
+    (when-let* ((root (my/cargo-root dir)))
+      (cons 'cargo (expand-file-name root)))))
+
+(with-eval-after-load 'project
+  (cl-defmethod project-root ((project (head cargo)))
+    (cdr project))
+  (add-hook 'project-find-functions #'my/project-try-cargo))
+
+(with-eval-after-load 'eglot
+  (setq-default eglot-workspace-configuration
+                (plist-put (copy-tree (default-value 'eglot-workspace-configuration))
+                           :rust-analyzer '(:check (:command "clippy")))))
+
+;; Apply every machine-applicable clippy/compiler suggestion to the
+;; current crate.  rustic's own `rustic-cargo-clippy-fix' rewrites files
+;; on disk without reverting buffers (stale buffers / "changed on disk"
+;; prompts) and runs from the workspace root, fixing every crate.
+(defun my/rust-clippy-fix ()
+  "Save, run `cargo clippy --fix' on this crate, then revert its buffers."
+  (interactive)
+  (let* ((crate (or (and buffer-file-name
+                         (locate-dominating-file buffer-file-name "Cargo.toml"))
+                    (user-error "Not in a Cargo crate")))
+         (crate (expand-file-name crate))
+         (out (get-buffer-create "*clippy-fix*")))
+    (save-some-buffers t (lambda ()
+                           (and buffer-file-name
+                                (string-prefix-p crate buffer-file-name))))
+    (with-current-buffer out (let ((inhibit-read-only t)) (erase-buffer)))
+    (message "Running clippy --fix in %s..." (abbreviate-file-name crate))
+    (let* ((default-directory crate)
+           (status (call-process "cargo" nil out nil
+                                 "clippy" "--fix" "--allow-dirty"
+                                 "--allow-staged" "--all-targets"
+                                 "--message-format" "short")))
+      (dolist (b (buffer-list))
+        (with-current-buffer b
+          (when (and buffer-file-name
+                     (string-prefix-p crate buffer-file-name)
+                     (not (buffer-modified-p))
+                     (not (verify-visited-file-modtime b)))
+            (revert-buffer t t t))))
+      (if (zerop status)
+          (message "clippy --fix done; remaining warnings are in the buffer.")
+        (display-buffer out)
+        (message "clippy --fix failed (exit %s); see *clippy-fix*" status)))))
+
+;; Disassembly via cargo-show-asm (`cargo install cargo-show-asm').
+  ;; C-c C-c D shows release-mode asm for the function at point, with each
+  ;; Rust source line (including inlined callees) above its instructions.
+  ;; C-u C-c C-c D also asks for the output kind (LLVM IR, MIR, llvm-mca...).
+  ;; In the output: RET on a "// file:line" comment jumps to that source,
+  ;; n/p move between source annotations, g rebuilds after you edit.
+  (defvar my/rust-asm-formats
+    '(("asm" . "--asm") ("llvm-ir" . "--llvm") ("llvm-ir (pre-opt)" . "--llvm-input")
+      ("mir" . "--mir") ("llvm-mca" . "--mca")))
+
+  (defvar-local my/rust-asm--args nil "cargo asm args used for this buffer.")
+  (defvar-local my/rust-asm--crate nil "Crate root this output came from.")
+  (defvar-local my/rust-asm--title nil "Function shown in this buffer.")
+
+  (defun my/rust-asm--artifact (crate file)
+    "cargo asm target-selection args for FILE in CRATE."
+    (let ((rel (file-relative-name file crate)))
+      (cond ((string-match "\\`src/bin/\\([^/]+\\)\\.rs\\'" rel)
+             (list (concat "--bin=" (match-string 1 rel))))
+            ((string-match "\\`src/bin/\\([^/]+\\)/" rel)
+             (list (concat "--bin=" (match-string 1 rel))))
+            ((and (file-exists-p (expand-file-name "src/lib.rs" crate))
+                  (not (equal rel "src/main.rs")))
+             (list "--lib"))
+            (t (list (concat "--bin="
+                             (with-temp-buffer
+                               (insert-file-contents (expand-file-name "Cargo.toml" crate))
+                               (if (re-search-forward "^name *= *\"\\([^\"]+\\)\"" nil t)
+                                   (match-string 1)
+                                 (user-error "Can't find package name in Cargo.toml")))))))))
+
+  (defun my/rust-asm--run (crate args)
+    "Run cargo asm in CRATE with ARGS; return (EXIT . STDOUT), stderr in *rust-asm-log*."
+    (let ((default-directory crate)
+          (err (make-temp-file "rust-asm-err")))
+      (unwind-protect
+          (with-temp-buffer
+            (let ((status (apply #'call-process "cargo" nil (list t err) nil
+                                 "asm" "-s" "--no-color" args)))
+              (with-current-buffer (get-buffer-create "*rust-asm-log*")
+                (let ((inhibit-read-only t))
+                  (erase-buffer)
+                  (insert-file-contents err)))
+              (cons status (buffer-string))))
+        (delete-file err))))
+
+  (defun my/rust-asm (&optional choose-format)
+    "Show generated code for the Rust function at point.
+With prefix arg CHOOSE-FORMAT, pick asm / LLVM IR / MIR / llvm-mca."
+    (interactive "P")
+    (let* ((file (or buffer-file-name (user-error "Buffer has no file")))
+           (crate (expand-file-name
+                   (or (locate-dominating-file file "Cargo.toml")
+                       (user-error "Not in a Cargo crate"))))
+           (fmt (if choose-format
+                    (cdr (assoc (completing-read "Output: " my/rust-asm-formats nil t)
+                                my/rust-asm-formats))
+                  "--asm"))
+           (base (append (my/rust-asm--artifact crate file) (list fmt)))
+           (fn (save-excursion
+                 (end-of-line)
+                 (and (re-search-backward "\\_<fn[ \t]+\\([A-Za-z0-9_]+\\)" nil t)
+                      (match-string-no-properties 1))))
+           (_ (when (buffer-modified-p) (save-buffer)))
+           (_ (message "Building %s..." (abbreviate-file-name crate)))
+           (listing (my/rust-asm--run crate (append base (list "--json"))))
+           (items (condition-case nil
+                      (append (json-parse-string (cdr listing) :object-type 'alist) nil)
+                    (error (pop-to-buffer "*rust-asm-log*")
+                           (user-error "cargo asm failed; see *rust-asm-log*"))))
+           (names (mapcar (lambda (i) (cons (alist-get 'name i) (alist-get 'id i))) items))
+           (re (and fn (concat "\\(\\`\\|::\\)" (regexp-quote fn) "\\(\\'\\|::<\\|>\\)")))
+           (matches (and re (seq-filter (lambda (n) (string-match-p re (car n))) names)))
+           (pick (cond ((= (length matches) 1) (car matches))
+                       (t (assoc (completing-read
+                                  (format "Function%s: "
+                                          (if (and fn (null matches))
+                                              (format " (`%s' not found, probably inlined)" fn)
+                                            ""))
+                                  (mapcar #'car (or matches names)) nil t)
+                                 names))))
+           (args (append base (list (number-to-string (cdr pick))))))
+      (my/rust-asm--show crate args (car pick))))
+
+  (defun my/rust-asm--show (crate args title)
+    (let ((result (my/rust-asm--run crate (cons "--rust" args)))
+          (buf (get-buffer-create "*rust-asm*")))
+      (with-current-buffer buf
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert (cdr result))
+          (if (member "--asm" args) (asm-mode) (fundamental-mode))
+          (my/rust-asm-output-mode 1)
+          (setq my/rust-asm--args args
+                my/rust-asm--crate crate
+                my/rust-asm--title title
+                header-line-format (format " %s   [g rebuild, RET jump to source, n/p next/prev source line]" title))
+          (goto-char (point-min))
+          (setq buffer-read-only t)))
+      (display-buffer buf '(display-buffer-in-side-window (side . right) (window-width . 0.5)))
+      (message "%s" title)))
+
+  (defun my/rust-asm-rebuild ()
+    (interactive)
+    (my/rust-asm--show my/rust-asm--crate my/rust-asm--args my/rust-asm--title))
+
+  (defconst my/rust-asm--loc-re "^[ \t]*// \\(.+\\.rs\\):\\([0-9]+\\)$")
+
+  (defun my/rust-asm-jump-to-source ()
+    "Jump to the source line that produced the instructions at point."
+    (interactive)
+    (save-excursion
+      (end-of-line)
+      (unless (re-search-backward my/rust-asm--loc-re nil t)
+        (user-error "No source annotation above point")))
+    (let* ((path (match-string 1)) (line (string-to-number (match-string 2)))
+           (file (expand-file-name path my/rust-asm--crate)))
+      (unless (file-exists-p file) (user-error "Source not found: %s" path))
+      (let* ((known (string-prefix-p
+                     (expand-file-name (my/cargo-root my/rust-asm--crate))
+                     (expand-file-name file)))
+             (buf (or (get-file-buffer file)
+                      ;; stdlib / registry sources: open read-only and
+                      ;; don't start eglot on them.
+                      (let ((rustic-lsp-client (and known rustic-lsp-client)))
+                        (with-current-buffer (find-file-noselect file)
+                          (unless known (view-mode 1))
+                          (current-buffer)))))
+             (win (display-buffer buf '(display-buffer-use-some-window))))
+        (with-selected-window win
+          (goto-char (point-min)) (forward-line (1- line))
+          (pulse-momentary-highlight-one-line (point))))))
+
+  (defun my/rust-asm-next-source (n)
+    (interactive "p")
+    (end-of-line)
+    (if (re-search-forward my/rust-asm--loc-re nil t n)
+        (beginning-of-line)
+      (user-error "No more source annotations")))
+
+  (defun my/rust-asm-prev-source (n)
+    (interactive "p")
+    (beginning-of-line)
+    (if (re-search-backward my/rust-asm--loc-re nil t n)
+        (beginning-of-line)
+      (user-error "No earlier source annotations")))
+
+  (define-minor-mode my/rust-asm-output-mode
+    "Keys for the *rust-asm* buffer."
+    :keymap (let ((m (make-sparse-keymap)))
+              (define-key m (kbd "RET") #'my/rust-asm-jump-to-source)
+              (define-key m (kbd "g") #'my/rust-asm-rebuild)
+              (define-key m (kbd "n") #'my/rust-asm-next-source)
+              (define-key m (kbd "p") #'my/rust-asm-prev-source)
+              (define-key m (kbd "q") #'quit-window)
+              m)
+    (when my/rust-asm-output-mode
+      (font-lock-add-keywords nil `((,my/rust-asm--loc-re 0 'font-lock-doc-face t)))
+      (font-lock-flush)))
+
 (use-package rustic
   :straight t
   :bind (:map rustic-mode-map
@@ -1110,13 +1354,23 @@ With prefix arg, re-check even if already reported this session."
               ("C-c C-c a" . eglot-code-actions)
               ("C-c C-c r" . eglot-rename)
               ("C-c C-c q" . eglot-reconnect)
-              ("C-c C-c Q" . eglot-shutdown))
+              ("C-c C-c Q" . eglot-shutdown)
+              ("C-c C-c f" . my/rust-clippy-fix)
+              ("C-c C-c D" . my/rust-asm))
   :custom
   (rustic-lsp-client 'eglot)
   (rustic-lsp-server 'rust-analyzer)
-  (rustic-analyzer-command '("rustup run stable rust-analyzer"))
+  (rustic-analyzer-command '("rustup" "run" "stable" "rust-analyzer"))
+  (rustic-format-trigger nil)
   :config
-  (setq rustic-format-on-save t))
+  (setq rustic-format-on-save nil)
+  (add-hook 'rustic-mode-hook
+            (lambda ()
+              (add-hook 'before-save-hook
+                        (lambda ()
+                          (when (eglot-managed-p)
+                            (ignore-errors (eglot-format-buffer))))
+                        nil t))))
 
 (setq fortran-comment-region "!"
       fortran-line-length 200)
