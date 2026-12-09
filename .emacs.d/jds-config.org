@@ -141,6 +141,19 @@ npm install -g yaml-language-server
   against schemas; pinned to 2-space indent
 - =C-c C-c= in pandoc-mode — convert/export via Pandoc
 
+** LaTeX
+
+Needs =latexmk= and =evince= on =$PATH=; =texlab= is optional
+(=cargo install --locked texlab=) and enables LSP features.
+
+- =C-c C-c= — run the default command (=LatexMk=: build + bib + reruns)
+- =C-c C-v= — view PDF in Evince, jumping to the current line (SyncTeX);
+  Ctrl-click in Evince jumps back to the source
+- =C-c `= — jump to next LaTeX error; =C-c C-l= — show the log
+- =C-c [= / =C-c )= — insert =\cite= / =\ref= via RefTeX
+- spell checking is on in LaTeX buffers (see Spell checking); =C-c $= corrects the word at point
+- with texlab: =C-M-i= completes commands/labels/citations, =M-.= jumps
+
 ** Projects (built-in project.el — replaces projectile)
 
 The new prefix is =C-x p=. Bindings to remember:
@@ -174,6 +187,7 @@ The new prefix is =C-x p=. Bindings to remember:
 - =C-c t= — transpose at whitespace
 - =C-a= — smart beginning-of-line (toggles indentation vs. column 0)
 - =C-x M-q= — unfill paragraph (one line)
+- =C-c $= — correct the word at point (jinx if available, else flyspell)
 
 ** Snippets
 
@@ -316,6 +330,37 @@ Auto-tangle this file on save so I never have to remember =C-c C-v t=.
         (org-babel-tangle))))
 
   (add-hook 'after-save-hook #'jds/tangle-jds-config-on-save)
+#+end_src
+
+Normalize indentation in the tangled =init.el= so it doesn't churn
+between sessions with different =tab-width=/=indent-tabs-mode=
+settings: leading tabs become spaces (outside strings), then the whole
+file is re-indented with =emacs-lisp-mode= rules. Runs on every tangle,
+including a manual =C-c C-v t=, via =org-babel-post-tangle-hook=.
+
+#+begin_src emacs-lisp
+  (defun jds/normalize-tangled-init ()
+    "Normalize indentation of the freshly tangled init.el.
+Runs in the tangled file's buffer; does nothing for other files."
+    (when (equal (buffer-file-name)
+                 (expand-file-name "init.el" user-emacs-directory))
+      (let ((indent-tabs-mode nil)
+            (tab-width 8)
+            (delay-mode-hooks t))
+        (unless (derived-mode-p 'emacs-lisp-mode)
+          (emacs-lisp-mode))
+        ;; Leading tabs -> spaces, skipping multi-line strings.
+        (save-excursion
+          (goto-char (point-min))
+          (while (re-search-forward "^[ \t]*\t[ \t]*" nil t)
+            (unless (nth 3 (syntax-ppss (match-beginning 0)))
+              (let ((col (current-column)))
+                (replace-match (make-string col ?\s))))))
+        (indent-region (point-min) (point-max))
+        (delete-trailing-whitespace)
+        (save-buffer))))
+
+  (add-hook 'org-babel-post-tangle-hook #'jds/normalize-tangled-init)
 #+end_src
 
 Tip-of-the-day from the =* Cheatsheet= section above. On every Emacs
@@ -491,7 +536,7 @@ stay in their own sections below.
     (tab-bar-mode 1)
     (when (fboundp 'pixel-scroll-precision-mode)
       (pixel-scroll-precision-mode 1))
-    (fset 'yes-or-no-p 'y-or-n-p))
+    (setq use-short-answers t))
 #+END_SRC
 
 **** macOS modifier mapping
@@ -1359,7 +1404,7 @@ Use arrow keys to switch windows.
 *** Which Key
 #+begin_src emacs-lisp
   (use-package which-key
-    :straight t
+    :straight (:type built-in)   ; built in since Emacs 30
     :init (which-key-mode))
 #+end_src
 
@@ -1586,13 +1631,96 @@ Add a hydra for navigating compilation logs
     ("q" nil            nil :color blue))
 #+end_src
 
-*** LaTeX
+*** Spell checking
+=jinx= (fast, in-process, only checks visible text, corrects through
+the minibuffer) is used when it can work: =pkg-config= finds
+=enchant-2= and a C compiler is present (jinx builds a small module on
+first use). Otherwise, or if jinx fails to load, we fall back to
+=flyspell=. Either way it turns on in every =text-mode= descendant:
+LaTeX, Markdown, Org, git commit messages. =C-c $= corrects the word at
+point with whichever checker is active (=M-$= is taken by
+multiple-cursors).
+
+To enable jinx on Debian/Ubuntu: =sudo apt install libenchant-2-dev=
+(plus a dictionary backend, e.g. =aspell-en= or =hunspell-en-us=),
+then restart Emacs.
+
 #+begin_src emacs-lisp
+  (defvar jds/jinx-available
+    (and (executable-find "pkg-config")
+         (executable-find "cc")
+         (zerop (call-process "pkg-config" nil nil nil "--exists" "enchant-2")))
+    "Non-nil when jinx's build requirements (enchant-2 headers, a C compiler) exist.")
+
+  ;; `:if' alone would still let straight clone jinx (the straight form is
+  ;; emitted outside the conditional), so guard the whole form.
+  (when jds/jinx-available
+    (use-package jinx
+      :straight t
+      :defer t))
+
+  (defun jds/spellcheck-enable ()
+    "Enable `jinx-mode' if usable, otherwise fall back to `flyspell-mode'."
+    (unless (and jds/jinx-available
+                 (require 'jinx nil t)
+                 (condition-case err
+                     (progn (jinx-mode 1) t)
+                   (error
+                    (message "jinx failed (%s); falling back to flyspell"
+                             (error-message-string err))
+                    (ignore-errors (jinx-mode -1))
+                    nil)))
+      (flyspell-mode 1)))
+
+  (defun jds/spell-correct ()
+    "Correct the word at point with jinx or flyspell, whichever is active."
+    (interactive)
+    (if (bound-and-true-p jinx-mode)
+        (call-interactively #'jinx-correct)
+      (call-interactively #'ispell-word)))
+
+  (add-hook 'text-mode-hook #'jds/spellcheck-enable)
+  (global-set-key (kbd "C-c $") #'jds/spell-correct)
+#+end_src
+
+*** LaTeX
+AUCTeX does the editing and building; =latexmk= (via =auctex-latexmk=)
+is the default build command so BibTeX/biber and multiple passes are
+handled automatically. SyncTeX is on: =C-c C-v= forward-searches to
+Evince, and Ctrl-click in Evince jumps back to the source. =texlab=
+(if on =$PATH=) is started through eglot for completion, hover and
+diagnostics; it is not used for building.
+
+#+begin_src emacs-lisp
+  (defun jds/latex-setup ()
+    "Per-buffer LaTeX setup."
+    (visual-line-mode 1)
+    (setq TeX-command-default "LatexMk")
+    (when (executable-find "texlab")
+      (eglot-ensure)))
+
   (use-package auctex
     :straight t
     :defer t
-    :config (progn (setq TeX-PDF-mode t)
-		   (add-hook 'LaTeX-mode-hook '(lambda () (flyspell-mode 1)))))
+    :hook (LaTeX-mode . jds/latex-setup)
+    :custom
+    (TeX-auto-save t)
+    (TeX-parse-self t)
+    (TeX-source-correlate-method 'synctex)
+    (TeX-source-correlate-start-server t)
+    (TeX-view-program-selection '((output-pdf "Evince")))
+    :config
+    (TeX-source-correlate-mode 1))
+
+  (use-package auctex-latexmk
+    :straight t
+    :after tex
+    :custom (auctex-latexmk-inherit-TeX-PDF-mode t)
+    :config (auctex-latexmk-setup))
+
+  (with-eval-after-load 'eglot
+    (add-to-list 'eglot-server-programs
+                 '((LaTeX-mode latex-mode bibtex-mode) . ("texlab"))))
 #+end_src
 
 RefTeX (built in) handles =\ref=, =\cite= and label completion. It is

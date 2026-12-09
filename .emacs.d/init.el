@@ -11,6 +11,29 @@
 
 (add-hook 'after-save-hook #'jds/tangle-jds-config-on-save)
 
+(defun jds/normalize-tangled-init ()
+  "Normalize indentation of the freshly tangled init.el.
+Runs in the tangled file's buffer; does nothing for other files."
+  (when (equal (buffer-file-name)
+               (expand-file-name "init.el" user-emacs-directory))
+    (let ((indent-tabs-mode nil)
+          (tab-width 8)
+          (delay-mode-hooks t))
+      (unless (derived-mode-p 'emacs-lisp-mode)
+        (emacs-lisp-mode))
+      ;; Leading tabs -> spaces, skipping multi-line strings.
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^[ \t]*\t[ \t]*" nil t)
+          (unless (nth 3 (syntax-ppss (match-beginning 0)))
+            (let ((col (current-column)))
+              (replace-match (make-string col ?\s))))))
+      (indent-region (point-min) (point-max))
+      (delete-trailing-whitespace)
+      (save-buffer))))
+
+(add-hook 'org-babel-post-tangle-hook #'jds/normalize-tangled-init)
+
 (defvar jds/cheatsheet-file
   (expand-file-name "jds-config.org" user-emacs-directory)
   "Source file for `jds/tip'; expects a top-level `* Cheatsheet' heading.")
@@ -137,7 +160,7 @@ into their parent. Returns nil if the section can't be found."
   (tab-bar-mode 1)
   (when (fboundp 'pixel-scroll-precision-mode)
     (pixel-scroll-precision-mode 1))
-  (fset 'yes-or-no-p 'y-or-n-p))
+  (setq use-short-answers t))
 
 (when (eq system-type 'darwin)
   (setq ns-command-modifier  'meta
@@ -157,7 +180,7 @@ into their parent. Returns nil if the section can't be found."
   (exec-path-from-shell-initialize))
 
 (use-package hydra
-:straight t)
+  :straight t)
 
 (defun jds/flymake-eldoc-on-line (report-doc &rest _)
   "Like `flymake-eldoc-function' but for the whole current line.
@@ -202,10 +225,10 @@ flymake diagnostic anywhere between =line-beginning-position= and
   :hook ((prog-mode . flymake-mode)
          (flymake-mode . jds/setup-flymake-eldoc))
   :bind (:map flymake-mode-map
-         ("M-n" . flymake-goto-next-error)
-         ("M-p" . flymake-goto-prev-error)
-         ("C-c ! l" . flymake-show-buffer-diagnostics)
-         ("C-c !"   . jds/flymake-line-message)))
+              ("M-n" . flymake-goto-next-error)
+              ("M-p" . flymake-goto-prev-error)
+              ("C-c ! l" . flymake-show-buffer-diagnostics)
+              ("C-c !"   . jds/flymake-line-message)))
 
 (use-package key-chord
   :straight t
@@ -226,11 +249,11 @@ flymake diagnostic anywhere between =line-beginning-position= and
 (setq desktop-restore-eager 10)
 
 (defhydra hydra-desktop (:color blue)
-  "desktop"
-  ("c" desktop-clear "clear")
-  ("s" desktop-save "save")
-  ("r" desktop-revert "revert")
-  ("d" desktop-change-dir "dir"))
+          "desktop"
+          ("c" desktop-clear "clear")
+          ("s" desktop-save "save")
+          ("r" desktop-revert "revert")
+          ("d" desktop-change-dir "dir"))
 
 (when window-system
   (global-unset-key "\C-z"))
@@ -248,7 +271,7 @@ flymake diagnostic anywhere between =line-beginning-position= and
 (use-package ace-window
   :straight t)
 (defhydra hydra-window (global-map "C-x w")
-  "
+          "
 Movement^^        ^Split^         ^Switch^      ^Resize^
 ----------------------------------------------------------------
 _h_ ←         _v_ertical      _b_uffer        _q_ X←
@@ -258,54 +281,54 @@ _l_ →         _Z_ reset       _s_wap      _r_ X→
 _F_ollow        _D_lt Other     _S_ave      max_i_mize
 _SPC_ cancel    _o_nly this     _d_elete
 "
-  ("h" windmove-left )
-  ("j" windmove-down )
-  ("k" windmove-up )
-  ("l" windmove-right )
-  ("q" hydra-move-splitter-left)
-  ("w" hydra-move-splitter-down)
-  ("e" hydra-move-splitter-up)
-  ("r" hydra-move-splitter-right)
-  ("F" follow-mode)
-  ("a" (lambda ()
-   (interactive)
-   (ace-window 1)
-   (add-hook 'ace-window-end-once-hook
-	     'hydra-window/body))
-   )
-  ("v" (lambda ()
-   (interactive)
-   (split-window-right)
-   (windmove-right))
-   )
-  ("x" (lambda ()
-   (interactive)
-   (split-window-below)
-   (windmove-down))
-   )
-  ("s" (lambda ()
-   (interactive)
-   (ace-window 4)
-   (add-hook 'ace-window-end-once-hook
-	     'hydra-window/body)))
-  ("S" save-buffer)
-  ("d" delete-window)
-  ("D" (lambda ()
-   (interactive)
-   (ace-window 16)
-   (add-hook 'ace-window-end-once-hook
-	     'hydra-window/body))
-   )
-  ("b" switch-to-buffer :exit t)
-  ("f" find-file :exit t)
-  ("o" delete-other-windows)
-  ("i" ace-maximize-window)
-  ("z" (progn
-   (winner-undo)
-   (setq this-command 'winner-undo))
-   )
-  ("Z" winner-redo)
-  ("SPC" nil))
+          ("h" windmove-left )
+          ("j" windmove-down )
+          ("k" windmove-up )
+          ("l" windmove-right )
+          ("q" hydra-move-splitter-left)
+          ("w" hydra-move-splitter-down)
+          ("e" hydra-move-splitter-up)
+          ("r" hydra-move-splitter-right)
+          ("F" follow-mode)
+          ("a" (lambda ()
+                 (interactive)
+                 (ace-window 1)
+                 (add-hook 'ace-window-end-once-hook
+                           'hydra-window/body))
+           )
+          ("v" (lambda ()
+                 (interactive)
+                 (split-window-right)
+                 (windmove-right))
+           )
+          ("x" (lambda ()
+                 (interactive)
+                 (split-window-below)
+                 (windmove-down))
+           )
+          ("s" (lambda ()
+                 (interactive)
+                 (ace-window 4)
+                 (add-hook 'ace-window-end-once-hook
+                           'hydra-window/body)))
+          ("S" save-buffer)
+          ("d" delete-window)
+          ("D" (lambda ()
+                 (interactive)
+                 (ace-window 16)
+                 (add-hook 'ace-window-end-once-hook
+                           'hydra-window/body))
+           )
+          ("b" switch-to-buffer :exit t)
+          ("f" find-file :exit t)
+          ("o" delete-other-windows)
+          ("i" ace-maximize-window)
+          ("z" (progn
+                 (winner-undo)
+                 (setq this-command 'winner-undo))
+           )
+          ("Z" winner-redo)
+          ("SPC" nil))
 
 ;;; -*- lexical-binding: t; -*-
 
@@ -411,10 +434,10 @@ _SPC_ cancel    _o_nly this     _d_elete
   :straight t
   :after vertico
   :demand t                     ; :demand applies to :bind but not
-                                ; :after.  We want to eagerly load
-                                ; marginalia once vertico is loaded.
+                                        ; :after.  We want to eagerly load
+                                        ; marginalia once vertico is loaded.
   :bind (:map minibuffer-local-map
-         ("C-o" . marginalia-cycle))
+              ("C-o" . marginalia-cycle))
   :config (marginalia-mode 1))
 
 (use-package consult
@@ -603,7 +626,6 @@ _SPC_ cancel    _o_nly this     _d_elete
   (add-to-list 'eglot-server-programs
                '(python-ts-mode . ("basedpyright-langserver" "--stdio"))))
 
-
 (use-package treesit-auto
   :straight t
   :custom
@@ -624,8 +646,8 @@ _SPC_ cancel    _o_nly this     _d_elete
   :init (setq tramp-unified-filename t))
 
 (add-hook 'term-mode-hook
-    (lambda ()
-      (setq term-buffer-maximum-size 100000)))
+          (lambda ()
+            (setq term-buffer-maximum-size 100000)))
 
 ;; Use this for remote so I can specify command line arguments
 (defun my/remote-term (new-buffer-name cmd &rest switches)
@@ -712,22 +734,22 @@ _SPC_ cancel    _o_nly this     _d_elete
 (use-package avy
   :straight t
   :init (defhydra hydra-avy (global-map "M-g" :color blue)
-    "avy-goto"
-    ("c" avy-goto-char "char")
-    ("C" avy-goto-char-2 "char-2")
-    ("w" avy-goto-word-1 "word")
-    ("s" avy-goto-subword-1 "subword")
-    ("u" link-hint-open-link "open-URI")
-    ("U" link-hint-copy-link "copy-URI"))
+                  "avy-goto"
+                  ("c" avy-goto-char "char")
+                  ("C" avy-goto-char-2 "char-2")
+                  ("w" avy-goto-word-1 "word")
+                  ("s" avy-goto-subword-1 "subword")
+                  ("u" link-hint-open-link "open-URI")
+                  ("U" link-hint-copy-link "copy-URI"))
   :bind (("M-g g" . avy-goto-line)))
 
 (defhydra hydra-goto-line (goto-map ""
-			      :pre (display-line-numbers-mode 1)
-			      :post (display-line-numbers-mode -1))
-  "goto-line"
-  ("g" goto-line "go")
-  ("m" set-mark-command "mark" :bind nil)
-  ("q" nil "quit"))
+                                    :pre (display-line-numbers-mode 1)
+                                    :post (display-line-numbers-mode -1))
+          "goto-line"
+          ("g" goto-line "go")
+          ("m" set-mark-command "mark" :bind nil)
+          ("q" nil "quit"))
 
 (global-set-key (kbd "<f10>") #'consult-menu-bar)
 
@@ -772,8 +794,8 @@ point reaches the beginning or end of the buffer, stop there."
   :diminish phi-search
   :after multiple-cursors
   :bind (:map mc/keymap
-         ("C-s" . phi-search)
-         ("C-r" . phi-search-backward))
+              ("C-s" . phi-search)
+              ("C-r" . phi-search-backward))
   :config
   ;; phi-search remembers the (window . buffer) it was started from.  If
   ;; that window gets deleted while the prompt is open, every phi-search
@@ -800,7 +822,7 @@ point reaches the beginning or end of the buffer, stop there."
   :init (yas-global-mode 1))
 
 (use-package which-key
-  :straight t
+  :straight (:type built-in)   ; built in since Emacs 30
   :init (which-key-mode))
 
 (use-package aggressive-indent
@@ -809,7 +831,7 @@ point reaches the beginning or end of the buffer, stop there."
 (use-package multiple-cursors
   :straight t
   :init (defhydra multiple-cursors-hydra (global-map "C-x m")
-    "
+                  "
      ^Up^            ^Down^        ^Other^
 ----------------------------------------------
 [_p_]   Next    [_n_]   Next    [_l_] Edit lines
@@ -820,24 +842,24 @@ point reaches the beginning or end of the buffer, stop there."
 ^ ^             ^ ^             [_s_] Sort regions
 ^ ^             ^ ^             [_q_] Quit
 "
-    ("i" mc/insert-numbers)
-    ("h" mc-hide-unmatched-lines-mode)
-    ("s" mc/sort-regions)
-    ("l" mc/edit-lines :exit t)
-    ("a" mc/mark-all-like-this :exit t)
-    ("n" mc/mark-next-like-this)
-    ("N" mc/skip-to-next-like-this)
-    ("M-n" mc/unmark-next-like-this)
-    ("p" mc/mark-previous-like-this)
-    ("P" mc/skip-to-previous-like-this)
-    ("M-p" mc/unmark-previous-like-this)
-    ("r" mc/mark-all-in-region-regexp :exit t)
-    ("q" nil))
+                  ("i" mc/insert-numbers)
+                  ("h" mc-hide-unmatched-lines-mode)
+                  ("s" mc/sort-regions)
+                  ("l" mc/edit-lines :exit t)
+                  ("a" mc/mark-all-like-this :exit t)
+                  ("n" mc/mark-next-like-this)
+                  ("N" mc/skip-to-next-like-this)
+                  ("M-n" mc/unmark-next-like-this)
+                  ("p" mc/mark-previous-like-this)
+                  ("P" mc/skip-to-previous-like-this)
+                  ("M-p" mc/unmark-previous-like-this)
+                  ("r" mc/mark-all-in-region-regexp :exit t)
+                  ("q" nil))
   :bind (("C-^" . set-rectangular-region-anchor)
-   ("M-3" . mc/mark-next-like-this)
-   ("M-4" . mc/mark-previous-like-this)
-   ("M-#" . mc/unmark-next-like-this)
-   ("M-$" . mc/unmark-previous-like-this)))
+         ("M-3" . mc/mark-next-like-this)
+         ("M-4" . mc/mark-previous-like-this)
+         ("M-#" . mc/unmark-next-like-this)
+         ("M-$" . mc/unmark-previous-like-this)))
 
 (use-package expand-region
   :straight t
@@ -926,36 +948,96 @@ point reaches the beginning or end of the buffer, stop there."
 (use-package compile
   :straight (:type built-in)
   :init (progn
-    (add-hook 'c-mode-common-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-    (add-hook 'fortran-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-    (add-hook 'f90-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-    (add-hook 'makefile-gmake-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-    (add-hook 'compilation-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile))))
+          (add-hook 'c-mode-common-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+          (add-hook 'fortran-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+          (add-hook 'f90-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+          (add-hook 'makefile-gmake-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+          (add-hook 'compilation-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile))))
   (setq compilation-scroll-output 'first-error))
 
 (defhydra hydra-next-error
-  (global-map "C-x")
-  "
+          (global-map "C-x")
+          "
 Compilation errors:
 _j_: next error        _h_: first error    _q_uit
 _k_: previous error    _l_: last error
 "
-  ("`" next-error     nil)
-  ("j" next-error     nil :bind nil)
-  ("k" previous-error nil :bind nil)
-  ("h" first-error    nil :bind nil)
-  ("l" (condition-case err
-           (while t
-             (next-error))
-         (user-error nil))
-   nil :bind nil)
-  ("q" nil            nil :color blue))
+          ("`" next-error     nil)
+          ("j" next-error     nil :bind nil)
+          ("k" previous-error nil :bind nil)
+          ("h" first-error    nil :bind nil)
+          ("l" (condition-case err
+                   (while t
+                     (next-error))
+                 (user-error nil))
+           nil :bind nil)
+          ("q" nil            nil :color blue))
+
+(defvar jds/jinx-available
+  (and (executable-find "pkg-config")
+       (executable-find "cc")
+       (zerop (call-process "pkg-config" nil nil nil "--exists" "enchant-2")))
+  "Non-nil when jinx's build requirements (enchant-2 headers, a C compiler) exist.")
+
+;; `:if' alone would still let straight clone jinx (the straight form is
+;; emitted outside the conditional), so guard the whole form.
+(when jds/jinx-available
+  (use-package jinx
+    :straight t
+    :defer t))
+
+(defun jds/spellcheck-enable ()
+  "Enable `jinx-mode' if usable, otherwise fall back to `flyspell-mode'."
+  (unless (and jds/jinx-available
+               (require 'jinx nil t)
+               (condition-case err
+                   (progn (jinx-mode 1) t)
+                 (error
+                  (message "jinx failed (%s); falling back to flyspell"
+                           (error-message-string err))
+                  (ignore-errors (jinx-mode -1))
+                  nil)))
+    (flyspell-mode 1)))
+
+(defun jds/spell-correct ()
+  "Correct the word at point with jinx or flyspell, whichever is active."
+  (interactive)
+  (if (bound-and-true-p jinx-mode)
+      (call-interactively #'jinx-correct)
+    (call-interactively #'ispell-word)))
+
+(add-hook 'text-mode-hook #'jds/spellcheck-enable)
+(global-set-key (kbd "C-c $") #'jds/spell-correct)
+
+(defun jds/latex-setup ()
+  "Per-buffer LaTeX setup."
+  (visual-line-mode 1)
+  (setq TeX-command-default "LatexMk")
+  (when (executable-find "texlab")
+    (eglot-ensure)))
 
 (use-package auctex
   :straight t
   :defer t
-  :config (progn (setq TeX-PDF-mode t)
-	   (add-hook 'LaTeX-mode-hook '(lambda () (flyspell-mode 1)))))
+  :hook (LaTeX-mode . jds/latex-setup)
+  :custom
+  (TeX-auto-save t)
+  (TeX-parse-self t)
+  (TeX-source-correlate-method 'synctex)
+  (TeX-source-correlate-start-server t)
+  (TeX-view-program-selection '((output-pdf "Evince")))
+  :config
+  (TeX-source-correlate-mode 1))
+
+(use-package auctex-latexmk
+  :straight t
+  :after tex
+  :custom (auctex-latexmk-inherit-TeX-PDF-mode t)
+  :config (auctex-latexmk-setup))
+
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               '((LaTeX-mode latex-mode bibtex-mode) . ("texlab"))))
 
 (use-package reftex
   :straight (:type built-in)
@@ -1186,164 +1268,164 @@ With prefix arg, re-check even if already reported this session."
         (message "clippy --fix failed (exit %s); see *clippy-fix*" status)))))
 
 ;; Disassembly via cargo-show-asm (`cargo install cargo-show-asm').
-  ;; C-c C-c D shows release-mode asm for the function at point, with each
-  ;; Rust source line (including inlined callees) above its instructions.
-  ;; C-u C-c C-c D also asks for the output kind (LLVM IR, MIR, llvm-mca...).
-  ;; In the output: RET on a "// file:line" comment jumps to that source,
-  ;; n/p move between source annotations, g rebuilds after you edit.
-  (defvar my/rust-asm-formats
-    '(("asm" . "--asm") ("llvm-ir" . "--llvm") ("llvm-ir (pre-opt)" . "--llvm-input")
-      ("mir" . "--mir") ("llvm-mca" . "--mca")))
+;; C-c C-c D shows release-mode asm for the function at point, with each
+;; Rust source line (including inlined callees) above its instructions.
+;; C-u C-c C-c D also asks for the output kind (LLVM IR, MIR, llvm-mca...).
+;; In the output: RET on a "// file:line" comment jumps to that source,
+;; n/p move between source annotations, g rebuilds after you edit.
+(defvar my/rust-asm-formats
+  '(("asm" . "--asm") ("llvm-ir" . "--llvm") ("llvm-ir (pre-opt)" . "--llvm-input")
+    ("mir" . "--mir") ("llvm-mca" . "--mca")))
 
-  (defvar-local my/rust-asm--args nil "cargo asm args used for this buffer.")
-  (defvar-local my/rust-asm--crate nil "Crate root this output came from.")
-  (defvar-local my/rust-asm--title nil "Function shown in this buffer.")
+(defvar-local my/rust-asm--args nil "cargo asm args used for this buffer.")
+(defvar-local my/rust-asm--crate nil "Crate root this output came from.")
+(defvar-local my/rust-asm--title nil "Function shown in this buffer.")
 
-  (defun my/rust-asm--artifact (crate file)
-    "cargo asm target-selection args for FILE in CRATE."
-    (let ((rel (file-relative-name file crate)))
-      (cond ((string-match "\\`src/bin/\\([^/]+\\)\\.rs\\'" rel)
-             (list (concat "--bin=" (match-string 1 rel))))
-            ((string-match "\\`src/bin/\\([^/]+\\)/" rel)
-             (list (concat "--bin=" (match-string 1 rel))))
-            ((and (file-exists-p (expand-file-name "src/lib.rs" crate))
-                  (not (equal rel "src/main.rs")))
-             (list "--lib"))
-            (t (list (concat "--bin="
-                             (with-temp-buffer
-                               (insert-file-contents (expand-file-name "Cargo.toml" crate))
-                               (if (re-search-forward "^name *= *\"\\([^\"]+\\)\"" nil t)
-                                   (match-string 1)
-                                 (user-error "Can't find package name in Cargo.toml")))))))))
+(defun my/rust-asm--artifact (crate file)
+  "cargo asm target-selection args for FILE in CRATE."
+  (let ((rel (file-relative-name file crate)))
+    (cond ((string-match "\\`src/bin/\\([^/]+\\)\\.rs\\'" rel)
+           (list (concat "--bin=" (match-string 1 rel))))
+          ((string-match "\\`src/bin/\\([^/]+\\)/" rel)
+           (list (concat "--bin=" (match-string 1 rel))))
+          ((and (file-exists-p (expand-file-name "src/lib.rs" crate))
+                (not (equal rel "src/main.rs")))
+           (list "--lib"))
+          (t (list (concat "--bin="
+                           (with-temp-buffer
+                             (insert-file-contents (expand-file-name "Cargo.toml" crate))
+                             (if (re-search-forward "^name *= *\"\\([^\"]+\\)\"" nil t)
+                                 (match-string 1)
+                               (user-error "Can't find package name in Cargo.toml")))))))))
 
-  (defun my/rust-asm--run (crate args)
-    "Run cargo asm in CRATE with ARGS; return (EXIT . STDOUT), stderr in *rust-asm-log*."
-    (let ((default-directory crate)
-          (err (make-temp-file "rust-asm-err")))
-      (unwind-protect
-          (with-temp-buffer
-            (let ((status (apply #'call-process "cargo" nil (list t err) nil
-                                 "asm" "-s" "--no-color" args)))
-              (with-current-buffer (get-buffer-create "*rust-asm-log*")
-                (let ((inhibit-read-only t))
-                  (erase-buffer)
-                  (insert-file-contents err)))
-              (cons status (buffer-string))))
-        (delete-file err))))
+(defun my/rust-asm--run (crate args)
+  "Run cargo asm in CRATE with ARGS; return (EXIT . STDOUT), stderr in *rust-asm-log*."
+  (let ((default-directory crate)
+        (err (make-temp-file "rust-asm-err")))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((status (apply #'call-process "cargo" nil (list t err) nil
+                               "asm" "-s" "--no-color" args)))
+            (with-current-buffer (get-buffer-create "*rust-asm-log*")
+              (let ((inhibit-read-only t))
+                (erase-buffer)
+                (insert-file-contents err)))
+            (cons status (buffer-string))))
+      (delete-file err))))
 
-  (defun my/rust-asm (&optional choose-format)
-    "Show generated code for the Rust function at point.
+(defun my/rust-asm (&optional choose-format)
+  "Show generated code for the Rust function at point.
 With prefix arg CHOOSE-FORMAT, pick asm / LLVM IR / MIR / llvm-mca."
-    (interactive "P")
-    (let* ((file (or buffer-file-name (user-error "Buffer has no file")))
-           (crate (expand-file-name
-                   (or (locate-dominating-file file "Cargo.toml")
-                       (user-error "Not in a Cargo crate"))))
-           (fmt (if choose-format
-                    (cdr (assoc (completing-read "Output: " my/rust-asm-formats nil t)
-                                my/rust-asm-formats))
-                  "--asm"))
-           (base (append (my/rust-asm--artifact crate file) (list fmt)))
-           (fn (save-excursion
-                 (end-of-line)
-                 (and (re-search-backward "\\_<fn[ \t]+\\([A-Za-z0-9_]+\\)" nil t)
-                      (match-string-no-properties 1))))
-           (_ (when (buffer-modified-p) (save-buffer)))
-           (_ (message "Building %s..." (abbreviate-file-name crate)))
-           (listing (my/rust-asm--run crate (append base (list "--json"))))
-           (items (condition-case nil
-                      (append (json-parse-string (cdr listing) :object-type 'alist) nil)
-                    (error (pop-to-buffer "*rust-asm-log*")
-                           (user-error "cargo asm failed; see *rust-asm-log*"))))
-           (names (mapcar (lambda (i) (cons (alist-get 'name i) (alist-get 'id i))) items))
-           (re (and fn (concat "\\(\\`\\|::\\)" (regexp-quote fn) "\\(\\'\\|::<\\|>\\)")))
-           (matches (and re (seq-filter (lambda (n) (string-match-p re (car n))) names)))
-           (pick (cond ((= (length matches) 1) (car matches))
-                       (t (assoc (completing-read
-                                  (format "Function%s: "
-                                          (if (and fn (null matches))
-                                              (format " (`%s' not found, probably inlined)" fn)
-                                            ""))
-                                  (mapcar #'car (or matches names)) nil t)
-                                 names))))
-           (args (append base (list (number-to-string (cdr pick))))))
-      (my/rust-asm--show crate args (car pick))))
+  (interactive "P")
+  (let* ((file (or buffer-file-name (user-error "Buffer has no file")))
+         (crate (expand-file-name
+                 (or (locate-dominating-file file "Cargo.toml")
+                     (user-error "Not in a Cargo crate"))))
+         (fmt (if choose-format
+                  (cdr (assoc (completing-read "Output: " my/rust-asm-formats nil t)
+                              my/rust-asm-formats))
+                "--asm"))
+         (base (append (my/rust-asm--artifact crate file) (list fmt)))
+         (fn (save-excursion
+               (end-of-line)
+               (and (re-search-backward "\\_<fn[ \t]+\\([A-Za-z0-9_]+\\)" nil t)
+                    (match-string-no-properties 1))))
+         (_ (when (buffer-modified-p) (save-buffer)))
+         (_ (message "Building %s..." (abbreviate-file-name crate)))
+         (listing (my/rust-asm--run crate (append base (list "--json"))))
+         (items (condition-case nil
+                    (append (json-parse-string (cdr listing) :object-type 'alist) nil)
+                  (error (pop-to-buffer "*rust-asm-log*")
+                         (user-error "cargo asm failed; see *rust-asm-log*"))))
+         (names (mapcar (lambda (i) (cons (alist-get 'name i) (alist-get 'id i))) items))
+         (re (and fn (concat "\\(\\`\\|::\\)" (regexp-quote fn) "\\(\\'\\|::<\\|>\\)")))
+         (matches (and re (seq-filter (lambda (n) (string-match-p re (car n))) names)))
+         (pick (cond ((= (length matches) 1) (car matches))
+                     (t (assoc (completing-read
+                                (format "Function%s: "
+                                        (if (and fn (null matches))
+                                            (format " (`%s' not found, probably inlined)" fn)
+                                          ""))
+                                (mapcar #'car (or matches names)) nil t)
+                               names))))
+         (args (append base (list (number-to-string (cdr pick))))))
+    (my/rust-asm--show crate args (car pick))))
 
-  (defun my/rust-asm--show (crate args title)
-    (let ((result (my/rust-asm--run crate (cons "--rust" args)))
-          (buf (get-buffer-create "*rust-asm*")))
-      (with-current-buffer buf
-        (let ((inhibit-read-only t))
-          (erase-buffer)
-          (insert (cdr result))
-          (if (member "--asm" args) (asm-mode) (fundamental-mode))
-          (my/rust-asm-output-mode 1)
-          (setq my/rust-asm--args args
-                my/rust-asm--crate crate
-                my/rust-asm--title title
-                header-line-format (format " %s   [g rebuild, RET jump to source, n/p next/prev source line]" title))
-          (goto-char (point-min))
-          (setq buffer-read-only t)))
-      (display-buffer buf '(display-buffer-in-side-window (side . right) (window-width . 0.5)))
-      (message "%s" title)))
+(defun my/rust-asm--show (crate args title)
+  (let ((result (my/rust-asm--run crate (cons "--rust" args)))
+        (buf (get-buffer-create "*rust-asm*")))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (cdr result))
+        (if (member "--asm" args) (asm-mode) (fundamental-mode))
+        (my/rust-asm-output-mode 1)
+        (setq my/rust-asm--args args
+              my/rust-asm--crate crate
+              my/rust-asm--title title
+              header-line-format (format " %s   [g rebuild, RET jump to source, n/p next/prev source line]" title))
+        (goto-char (point-min))
+        (setq buffer-read-only t)))
+    (display-buffer buf '(display-buffer-in-side-window (side . right) (window-width . 0.5)))
+    (message "%s" title)))
 
-  (defun my/rust-asm-rebuild ()
-    (interactive)
-    (my/rust-asm--show my/rust-asm--crate my/rust-asm--args my/rust-asm--title))
+(defun my/rust-asm-rebuild ()
+  (interactive)
+  (my/rust-asm--show my/rust-asm--crate my/rust-asm--args my/rust-asm--title))
 
-  (defconst my/rust-asm--loc-re "^[ \t]*// \\(.+\\.rs\\):\\([0-9]+\\)$")
+(defconst my/rust-asm--loc-re "^[ \t]*// \\(.+\\.rs\\):\\([0-9]+\\)$")
 
-  (defun my/rust-asm-jump-to-source ()
-    "Jump to the source line that produced the instructions at point."
-    (interactive)
-    (save-excursion
-      (end-of-line)
-      (unless (re-search-backward my/rust-asm--loc-re nil t)
-        (user-error "No source annotation above point")))
-    (let* ((path (match-string 1)) (line (string-to-number (match-string 2)))
-           (file (expand-file-name path my/rust-asm--crate)))
-      (unless (file-exists-p file) (user-error "Source not found: %s" path))
-      (let* ((known (string-prefix-p
-                     (expand-file-name (my/cargo-root my/rust-asm--crate))
-                     (expand-file-name file)))
-             (buf (or (get-file-buffer file)
-                      ;; stdlib / registry sources: open read-only and
-                      ;; don't start eglot on them.
-                      (let ((rustic-lsp-client (and known rustic-lsp-client)))
-                        (with-current-buffer (find-file-noselect file)
-                          (unless known (view-mode 1))
-                          (current-buffer)))))
-             (win (display-buffer buf '(display-buffer-use-some-window))))
-        (with-selected-window win
-          (goto-char (point-min)) (forward-line (1- line))
-          (pulse-momentary-highlight-one-line (point))))))
-
-  (defun my/rust-asm-next-source (n)
-    (interactive "p")
+(defun my/rust-asm-jump-to-source ()
+  "Jump to the source line that produced the instructions at point."
+  (interactive)
+  (save-excursion
     (end-of-line)
-    (if (re-search-forward my/rust-asm--loc-re nil t n)
-        (beginning-of-line)
-      (user-error "No more source annotations")))
+    (unless (re-search-backward my/rust-asm--loc-re nil t)
+      (user-error "No source annotation above point")))
+  (let* ((path (match-string 1)) (line (string-to-number (match-string 2)))
+         (file (expand-file-name path my/rust-asm--crate)))
+    (unless (file-exists-p file) (user-error "Source not found: %s" path))
+    (let* ((known (string-prefix-p
+                   (expand-file-name (my/cargo-root my/rust-asm--crate))
+                   (expand-file-name file)))
+           (buf (or (get-file-buffer file)
+                    ;; stdlib / registry sources: open read-only and
+                    ;; don't start eglot on them.
+                    (let ((rustic-lsp-client (and known rustic-lsp-client)))
+                      (with-current-buffer (find-file-noselect file)
+                        (unless known (view-mode 1))
+                        (current-buffer)))))
+           (win (display-buffer buf '(display-buffer-use-some-window))))
+      (with-selected-window win
+        (goto-char (point-min)) (forward-line (1- line))
+        (pulse-momentary-highlight-one-line (point))))))
 
-  (defun my/rust-asm-prev-source (n)
-    (interactive "p")
-    (beginning-of-line)
-    (if (re-search-backward my/rust-asm--loc-re nil t n)
-        (beginning-of-line)
-      (user-error "No earlier source annotations")))
+(defun my/rust-asm-next-source (n)
+  (interactive "p")
+  (end-of-line)
+  (if (re-search-forward my/rust-asm--loc-re nil t n)
+      (beginning-of-line)
+    (user-error "No more source annotations")))
 
-  (define-minor-mode my/rust-asm-output-mode
-    "Keys for the *rust-asm* buffer."
-    :keymap (let ((m (make-sparse-keymap)))
-              (define-key m (kbd "RET") #'my/rust-asm-jump-to-source)
-              (define-key m (kbd "g") #'my/rust-asm-rebuild)
-              (define-key m (kbd "n") #'my/rust-asm-next-source)
-              (define-key m (kbd "p") #'my/rust-asm-prev-source)
-              (define-key m (kbd "q") #'quit-window)
-              m)
-    (when my/rust-asm-output-mode
-      (font-lock-add-keywords nil `((,my/rust-asm--loc-re 0 'font-lock-doc-face t)))
-      (font-lock-flush)))
+(defun my/rust-asm-prev-source (n)
+  (interactive "p")
+  (beginning-of-line)
+  (if (re-search-backward my/rust-asm--loc-re nil t n)
+      (beginning-of-line)
+    (user-error "No earlier source annotations")))
+
+(define-minor-mode my/rust-asm-output-mode
+  "Keys for the *rust-asm* buffer."
+  :keymap (let ((m (make-sparse-keymap)))
+            (define-key m (kbd "RET") #'my/rust-asm-jump-to-source)
+            (define-key m (kbd "g") #'my/rust-asm-rebuild)
+            (define-key m (kbd "n") #'my/rust-asm-next-source)
+            (define-key m (kbd "p") #'my/rust-asm-prev-source)
+            (define-key m (kbd "q") #'quit-window)
+            m)
+  (when my/rust-asm-output-mode
+    (font-lock-add-keywords nil `((,my/rust-asm--loc-re 0 'font-lock-doc-face t)))
+    (font-lock-flush)))
 
 (defun my/rust-gdb ()
   "Build the current crate and start rust-gdb on its binary."
@@ -1478,7 +1560,7 @@ With prefix arg CHOOSE-FORMAT, pick asm / LLVM IR / MIR / llvm-mca."
 (use-package cuda-mode
   :straight t
   :init (progn
-    (add-to-list 'auto-mode-alist '("\\.cuh\\'" . cuda-mode))))
+          (add-to-list 'auto-mode-alist '("\\.cuh\\'" . cuda-mode))))
 
 (add-hook 'cuda-mode-hook #'eglot-ensure)
 
