@@ -144,7 +144,7 @@ npm install -g yaml-language-server
 ** LaTeX
 
 Needs =latexmk= and =evince= on =$PATH=; =texlab= is optional
-(=cargo install --locked texlab=) and enables LSP features.
+(=cargo install --locked --git https://github.com/latex-lsp/texlab=; the crates.io release is badly outdated) and enables LSP features.
 
 - =C-c C-c= — run the default command (=LatexMk=: build + bib + reruns)
 - =C-c C-v= — view PDF in Evince, jumping to the current line (SyncTeX);
@@ -153,6 +153,19 @@ Needs =latexmk= and =evince= on =$PATH=; =texlab= is optional
 - =C-c [= / =C-c )= — insert =\cite= / =\ref= via RefTeX
 - spell checking is on in LaTeX buffers (see Spell checking); =C-c $= corrects the word at point
 - with texlab: =C-M-i= completes commands/labels/citations, =M-.= jumps
+
+** Setting up a new machine
+
+- =M-x jds/check-tools= — list which external tools (LSPs, latexmk,
+  pandoc, aspell, ...) this machine has and the install command for
+  each missing one. The same warnings pop up once per session when you
+  open the relevant kind of file.
+- Python tools: =M-x jds/python-check-tools=.
+- Rust LSP/lints: =rustup component add rust-analyzer clippy=
+- LaTeX/TOML LSPs: =cargo install --locked --git https://github.com/latex-lsp/texlab=, =cargo install
+  --locked taplo-cli --features lsp=
+- Spell checking: install =libenchant-2-dev= to get =jinx=; without
+  it flyspell is used.
 
 ** Projects (built-in project.el — replaces projectile)
 
@@ -444,6 +457,20 @@ your config already supports, drawn from a section you maintain.
 
 #+BEGIN_SRC emacs-lisp
   (straight-use-package 'use-package)
+#+END_SRC
+
+Declare libraries that ship with Emacs as built-in /before/ anything
+else is requested. Straight ignores version constraints and otherwise
+clones these from ELPA mirrors whenever a package lists them as a
+dependency (rustic and breadcrumb want =project=, which pulls =xref=;
+magit, transient and pet want =seq= and =map=). Those clones then shadow
+Emacs's own copies. The first recipe registered for a package wins, so
+this has to come before any package that depends on them.
+=jds/check-shadowed-builtins= warns if it ever happens again.
+
+#+BEGIN_SRC emacs-lisp
+  (dolist (pkg '(project xref seq map eldoc flymake jsonrpc eglot))
+    (straight-use-package `(,pkg :type built-in)))
 #+END_SRC
 
 Fetch Org from the emacs-straight GitHub mirror instead of savannah.
@@ -949,12 +976,17 @@ I got this from here: https://codeberg.org/vifon/emacs-config/src/branch/master/
 
             ;; Disable consult-buffer project-related capabilities as
             ;; they are very slow in TRAMP.
+            ;; (Consult renamed these from `consult--source-*' to the public
+            ;; `consult-source-*', and the defaults are now the -hidden
+            ;; project variants.)
             (setq consult-buffer-sources
-                  (delq 'consult--source-project-buffer
-                        (delq 'consult--source-project-file consult-buffer-sources)))
+                  (seq-remove (lambda (src)
+                                (string-prefix-p "consult-source-project-"
+                                                 (symbol-name src)))
+                              consult-buffer-sources))
 
-            (setq consult--source-hidden-buffer
-                  (plist-put consult--source-hidden-buffer :narrow ?h))
+            (setq consult-source-hidden-buffer
+                  (plist-put consult-source-hidden-buffer :narrow ?h))
 
             (defun vifon/isearch-to-consult-line ()
               "Search using `consult-line' what was being searched with `isearch'."
@@ -1138,6 +1170,136 @@ From https://github.com/purcell/emacs.d/blob/master/lisp/init-auto-complete.el -
                  '(python-ts-mode . ("basedpyright-langserver" "--stdio"))))
 
 #+END_SRC
+
+*** Tool requirements (warn when missing)
+
+This config is used on several machines and not all of them have every
+external tool. Rather than failing silently (eglot does nothing, a
+build command errors), the first time a relevant mode opens in a
+session we show one warning listing what's missing and how to install
+it. Remote (TRAMP) buffers are skipped, since we only check the local
+machine. =M-x jds/check-tools= reports on everything at once, which is
+handy on a fresh machine. Python has its own, older checker
+(=jds/python-check-tools=).
+
+Each requirement is =(NAME TEST WHY HINT)=; TEST is an executable name
+or a function of no arguments.
+
+#+begin_src emacs-lisp
+  (defvar jds/tool-requirements
+    `((latex "LaTeX"
+             ("latexmk" "latexmk"  "default build command"  "apt install latexmk  |  brew install latexmk")
+             ("evince"  "evince"   "PDF viewer with SyncTeX" "apt install evince (optional; falls back to xdg-open/open)")
+             ("texlab"  "texlab"   "LSP: completion/diagnostics" "cargo install --locked --git https://github.com/latex-lsp/texlab"))
+      (markdown "Markdown"
+                ("marksman" "marksman" "LSP: hover/refs/links" "brew install marksman  |  release binary: https://github.com/artempyanykh/marksman/releases")
+                ("pandoc"   "pandoc"   "export & live preview"  "apt install pandoc  |  brew install pandoc"))
+      (toml "TOML"
+            ("taplo" "taplo" "schema-aware LSP" "cargo install --locked taplo-cli --features lsp"))
+      (yaml "YAML"
+            ("yaml-language-server" "yaml-language-server" "schema validation LSP" "npm install -g yaml-language-server"))
+      (rust "Rust"
+            ("rustup"         "rustup"         "toolchain manager (rust-analyzer is run via it)" "https://rustup.rs")
+            ("rust-analyzer"  ,(lambda () (and (executable-find "rustup")
+                                               (zerop (call-process "rustup" nil nil nil
+                                                                    "which" "rust-analyzer"))))
+             "LSP" "rustup component add rust-analyzer")
+            ("cargo-clippy"   "cargo-clippy"   "lints (flymake backend)" "rustup component add clippy"))
+      (c "C/C++/CUDA"
+         ("clangd" "clangd" "LSP" "apt install clangd  |  brew install llvm"))
+      (spell "Spell checking"
+             ("aspell or hunspell" ,(lambda () (or (executable-find "aspell")
+                                                   (executable-find "hunspell")))
+              "flyspell backend" "apt install aspell aspell-en  |  brew install aspell")
+             ("jinx (faster than flyspell)" ,(lambda () jds/jinx-available)
+              "needs enchant-2 headers + a C compiler; flyspell is used instead"
+              "apt install libenchant-2-dev  |  brew install enchant pkgconf")))
+    "Per-feature external requirements: (KEY LABEL (NAME TEST WHY HINT)...).")
+
+  (defvar jds/tools--warned nil
+    "Feature keys already warned about this session.")
+
+  (defun jds/tools--missing (key)
+    "Return the missing requirements (list of entries) for feature KEY."
+    (let (missing)
+      (dolist (req (cddr (assq key jds/tool-requirements)))
+        (let ((test (nth 1 req)))
+          (unless (if (functionp test) (funcall test) (executable-find test))
+            (push req missing))))
+      (nreverse missing)))
+
+  (defun jds/tools--format (label missing)
+    (concat (format "%s: missing local tools\n" label)
+            (mapconcat (lambda (r)
+                         (format "  • %s — %s\n      install: %s" (nth 0 r) (nth 2 r) (nth 3 r)))
+                       missing "\n")))
+
+  (defun jds/tools-warn (key)
+    "Warn once per session about missing tools for feature KEY."
+    (unless (or (memq key jds/tools--warned)
+                (file-remote-p default-directory))
+      (push key jds/tools--warned)
+      (when-let* ((missing (jds/tools--missing key)))
+        (display-warning
+         'jds-tools
+         (jds/tools--format (nth 1 (assq key jds/tool-requirements)) missing)
+         :warning))))
+
+  (defun jds/check-tools ()
+    "Report on every external tool this config can use, on this machine."
+    (interactive)
+    (with-current-buffer (get-buffer-create "*jds-tools*")
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (dolist (entry jds/tool-requirements)
+          (let ((missing (jds/tools--missing (car entry))))
+            (insert (if missing
+                        (concat (jds/tools--format (cadr entry) missing) "\n\n")
+                      (format "%s: all found\n\n" (cadr entry))))))
+        (insert "Python: run M-x jds/python-check-tools (C-u to force).\n")
+        (goto-char (point-min))
+        (special-mode))
+      (display-buffer (current-buffer))))
+
+  (dolist (pair '((LaTeX-mode-hook     . latex)
+                  (markdown-mode-hook  . markdown)
+                  (toml-ts-mode-hook   . toml)
+                  (yaml-ts-mode-hook   . yaml)
+                  (rustic-mode-hook    . rust)
+                  (rust-ts-mode-hook   . rust)
+                  (c-mode-hook         . c)
+                  (c++-mode-hook       . c)
+                  (cuda-mode-hook      . c)
+                  (text-mode-hook      . spell)))
+    (let ((key (cdr pair)))
+      (add-hook (car pair) (lambda () (jds/tools-warn key)))))
+#+end_src
+
+Straight can end up with its own clones of libraries Emacs ships
+(eglot, flymake, project, ...), which then shadow the built-in
+versions and cause hard-to-diagnose version mismatches. After startup,
+warn if any library we declare =:type built-in= resolves into the
+straight tree instead of Emacs's own =lisp/=. Fix with
+=M-x straight-remove-unused-repos= and a restart.
+
+#+begin_src emacs-lisp
+  (defun jds/check-shadowed-builtins ()
+    "Warn if straight-managed copies shadow libraries built into Emacs."
+    (let (shadowed)
+      (dolist (lib '("eglot" "flymake" "project" "xref" "eldoc" "jsonrpc"
+                     "seq" "map" "tramp" "which-key"))
+        (let ((file (locate-library lib)))
+          (when (and file (string-match-p "/straight/" file))
+            (push (format "%s (%s)" lib (abbreviate-file-name file)) shadowed))))
+      (when shadowed
+        (display-warning
+         'jds-tools
+         (format "Straight copies shadow built-in libraries:\n  %s\nRun M-x straight-remove-unused-repos, delete the stale dirs in straight/build, and restart."
+                 (string-join (nreverse shadowed) "\n  "))
+         :warning))))
+
+  (add-hook 'emacs-startup-hook #'jds/check-shadowed-builtins)
+#+end_src
 
 *** Tree-sitter
 
@@ -1695,7 +1857,8 @@ diagnostics; it is not used for building.
   (defun jds/latex-setup ()
     "Per-buffer LaTeX setup."
     (visual-line-mode 1)
-    (setq TeX-command-default "LatexMk")
+    (when (executable-find "latexmk")
+      (setq TeX-command-default "LatexMk"))
     (when (executable-find "texlab")
       (eglot-ensure)))
 
@@ -1708,8 +1871,11 @@ diagnostics; it is not used for building.
     (TeX-parse-self t)
     (TeX-source-correlate-method 'synctex)
     (TeX-source-correlate-start-server t)
-    (TeX-view-program-selection '((output-pdf "Evince")))
     :config
+    ;; Only force Evince when it exists; otherwise AUCTeX's own viewer
+    ;; defaults (xdg-open / open) apply, without SyncTeX.
+    (when (executable-find "evince")
+      (setq TeX-view-program-selection '((output-pdf "Evince"))))
     (TeX-source-correlate-mode 1))
 
   (use-package auctex-latexmk

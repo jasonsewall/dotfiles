@@ -105,6 +105,9 @@ into their parent. Returns nil if the section can't be found."
 
 (straight-use-package 'use-package)
 
+(dolist (pkg '(project xref seq map eldoc flymake jsonrpc eglot))
+  (straight-use-package `(,pkg :type built-in)))
+
 (straight-use-package
  '(org :host github :repo "emacs-straight/org-mode"))
 
@@ -477,12 +480,17 @@ _SPC_ cancel    _o_nly this     _d_elete
 
             ;; Disable consult-buffer project-related capabilities as
             ;; they are very slow in TRAMP.
+            ;; (Consult renamed these from `consult--source-*' to the public
+            ;; `consult-source-*', and the defaults are now the -hidden
+            ;; project variants.)
             (setq consult-buffer-sources
-                  (delq 'consult--source-project-buffer
-                        (delq 'consult--source-project-file consult-buffer-sources)))
+                  (seq-remove (lambda (src)
+                                (string-prefix-p "consult-source-project-"
+                                                 (symbol-name src)))
+                              consult-buffer-sources))
 
-            (setq consult--source-hidden-buffer
-                  (plist-put consult--source-hidden-buffer :narrow ?h))
+            (setq consult-source-hidden-buffer
+                  (plist-put consult-source-hidden-buffer :narrow ?h))
 
             (defun vifon/isearch-to-consult-line ()
               "Search using `consult-line' what was being searched with `isearch'."
@@ -625,6 +633,111 @@ _SPC_ cancel    _o_nly this     _d_elete
   ;; basedpyright's diagnostics + mypy + ty already cover lots.
   (add-to-list 'eglot-server-programs
                '(python-ts-mode . ("basedpyright-langserver" "--stdio"))))
+
+(defvar jds/tool-requirements
+  `((latex "LaTeX"
+           ("latexmk" "latexmk"  "default build command"  "apt install latexmk  |  brew install latexmk")
+           ("evince"  "evince"   "PDF viewer with SyncTeX" "apt install evince (optional; falls back to xdg-open/open)")
+           ("texlab"  "texlab"   "LSP: completion/diagnostics" "cargo install --locked --git https://github.com/latex-lsp/texlab"))
+    (markdown "Markdown"
+              ("marksman" "marksman" "LSP: hover/refs/links" "brew install marksman  |  release binary: https://github.com/artempyanykh/marksman/releases")
+              ("pandoc"   "pandoc"   "export & live preview"  "apt install pandoc  |  brew install pandoc"))
+    (toml "TOML"
+          ("taplo" "taplo" "schema-aware LSP" "cargo install --locked taplo-cli --features lsp"))
+    (yaml "YAML"
+          ("yaml-language-server" "yaml-language-server" "schema validation LSP" "npm install -g yaml-language-server"))
+    (rust "Rust"
+          ("rustup"         "rustup"         "toolchain manager (rust-analyzer is run via it)" "https://rustup.rs")
+          ("rust-analyzer"  ,(lambda () (and (executable-find "rustup")
+                                             (zerop (call-process "rustup" nil nil nil
+                                                                  "which" "rust-analyzer"))))
+           "LSP" "rustup component add rust-analyzer")
+          ("cargo-clippy"   "cargo-clippy"   "lints (flymake backend)" "rustup component add clippy"))
+    (c "C/C++/CUDA"
+       ("clangd" "clangd" "LSP" "apt install clangd  |  brew install llvm"))
+    (spell "Spell checking"
+           ("aspell or hunspell" ,(lambda () (or (executable-find "aspell")
+                                                 (executable-find "hunspell")))
+            "flyspell backend" "apt install aspell aspell-en  |  brew install aspell")
+           ("jinx (faster than flyspell)" ,(lambda () jds/jinx-available)
+            "needs enchant-2 headers + a C compiler; flyspell is used instead"
+            "apt install libenchant-2-dev  |  brew install enchant pkgconf")))
+  "Per-feature external requirements: (KEY LABEL (NAME TEST WHY HINT)...).")
+
+(defvar jds/tools--warned nil
+  "Feature keys already warned about this session.")
+
+(defun jds/tools--missing (key)
+  "Return the missing requirements (list of entries) for feature KEY."
+  (let (missing)
+    (dolist (req (cddr (assq key jds/tool-requirements)))
+      (let ((test (nth 1 req)))
+        (unless (if (functionp test) (funcall test) (executable-find test))
+          (push req missing))))
+    (nreverse missing)))
+
+(defun jds/tools--format (label missing)
+  (concat (format "%s: missing local tools\n" label)
+          (mapconcat (lambda (r)
+                       (format "  • %s — %s\n      install: %s" (nth 0 r) (nth 2 r) (nth 3 r)))
+                     missing "\n")))
+
+(defun jds/tools-warn (key)
+  "Warn once per session about missing tools for feature KEY."
+  (unless (or (memq key jds/tools--warned)
+              (file-remote-p default-directory))
+    (push key jds/tools--warned)
+    (when-let* ((missing (jds/tools--missing key)))
+      (display-warning
+       'jds-tools
+       (jds/tools--format (nth 1 (assq key jds/tool-requirements)) missing)
+       :warning))))
+
+(defun jds/check-tools ()
+  "Report on every external tool this config can use, on this machine."
+  (interactive)
+  (with-current-buffer (get-buffer-create "*jds-tools*")
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (dolist (entry jds/tool-requirements)
+        (let ((missing (jds/tools--missing (car entry))))
+          (insert (if missing
+                      (concat (jds/tools--format (cadr entry) missing) "\n\n")
+                    (format "%s: all found\n\n" (cadr entry))))))
+      (insert "Python: run M-x jds/python-check-tools (C-u to force).\n")
+      (goto-char (point-min))
+      (special-mode))
+    (display-buffer (current-buffer))))
+
+(dolist (pair '((LaTeX-mode-hook     . latex)
+                (markdown-mode-hook  . markdown)
+                (toml-ts-mode-hook   . toml)
+                (yaml-ts-mode-hook   . yaml)
+                (rustic-mode-hook    . rust)
+                (rust-ts-mode-hook   . rust)
+                (c-mode-hook         . c)
+                (c++-mode-hook       . c)
+                (cuda-mode-hook      . c)
+                (text-mode-hook      . spell)))
+  (let ((key (cdr pair)))
+    (add-hook (car pair) (lambda () (jds/tools-warn key)))))
+
+(defun jds/check-shadowed-builtins ()
+  "Warn if straight-managed copies shadow libraries built into Emacs."
+  (let (shadowed)
+    (dolist (lib '("eglot" "flymake" "project" "xref" "eldoc" "jsonrpc"
+                   "seq" "map" "tramp" "which-key"))
+      (let ((file (locate-library lib)))
+        (when (and file (string-match-p "/straight/" file))
+          (push (format "%s (%s)" lib (abbreviate-file-name file)) shadowed))))
+    (when shadowed
+      (display-warning
+       'jds-tools
+       (format "Straight copies shadow built-in libraries:\n  %s\nRun M-x straight-remove-unused-repos, delete the stale dirs in straight/build, and restart."
+               (string-join (nreverse shadowed) "\n  "))
+       :warning))))
+
+(add-hook 'emacs-startup-hook #'jds/check-shadowed-builtins)
 
 (use-package treesit-auto
   :straight t
@@ -1012,7 +1125,8 @@ _k_: previous error    _l_: last error
 (defun jds/latex-setup ()
   "Per-buffer LaTeX setup."
   (visual-line-mode 1)
-  (setq TeX-command-default "LatexMk")
+  (when (executable-find "latexmk")
+    (setq TeX-command-default "LatexMk"))
   (when (executable-find "texlab")
     (eglot-ensure)))
 
@@ -1025,8 +1139,11 @@ _k_: previous error    _l_: last error
   (TeX-parse-self t)
   (TeX-source-correlate-method 'synctex)
   (TeX-source-correlate-start-server t)
-  (TeX-view-program-selection '((output-pdf "Evince")))
   :config
+  ;; Only force Evince when it exists; otherwise AUCTeX's own viewer
+  ;; defaults (xdg-open / open) apply, without SyncTeX.
+  (when (executable-find "evince")
+    (setq TeX-view-program-selection '((output-pdf "Evince"))))
   (TeX-source-correlate-mode 1))
 
 (use-package auctex-latexmk
