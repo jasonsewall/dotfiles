@@ -1,1 +1,6 @@
-*~undo-tree~
+*.~undo-tree~
+.dir-locals.el
+.projectile
+flycheck_*.py
+.claude/
+
