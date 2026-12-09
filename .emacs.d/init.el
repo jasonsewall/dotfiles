@@ -1345,6 +1345,28 @@ With prefix arg CHOOSE-FORMAT, pick asm / LLVM IR / MIR / llvm-mca."
       (font-lock-add-keywords nil `((,my/rust-asm--loc-re 0 'font-lock-doc-face t)))
       (font-lock-flush)))
 
+(defun my/rust-gdb ()
+  "Build the current crate and start rust-gdb on its binary."
+  (interactive)
+  (let* ((crate (or (locate-dominating-file default-directory "Cargo.toml")
+                    (user-error "Not in a Cargo crate")))
+         (root (or (my/cargo-root crate) crate))
+         (name (with-temp-buffer
+                 (insert-file-contents (expand-file-name "Cargo.toml" crate))
+                 (if (re-search-forward "^name *= *\"\\([^\"]+\\)\"" nil t)
+                     (match-string 1)
+                   (user-error "No package name in Cargo.toml"))))
+         (bin (expand-file-name (concat "target/debug/" name) root)))
+    (let ((default-directory crate))
+      (with-current-buffer (get-buffer-create "*cargo-build*") (erase-buffer))
+      (unless (zerop (call-process "cargo" nil "*cargo-build*" nil "build"))
+        (pop-to-buffer "*cargo-build*")
+        (user-error "cargo build failed")))
+    (unless (file-executable-p bin)
+      (user-error "No binary at %s" bin))
+    (let ((default-directory crate))
+      (gdb (format "rust-gdb -i=mi %s" (shell-quote-argument bin))))))
+
 (use-package rustic
   :straight t
   :bind (:map rustic-mode-map
@@ -1356,7 +1378,8 @@ With prefix arg CHOOSE-FORMAT, pick asm / LLVM IR / MIR / llvm-mca."
               ("C-c C-c q" . eglot-reconnect)
               ("C-c C-c Q" . eglot-shutdown)
               ("C-c C-c f" . my/rust-clippy-fix)
-              ("C-c C-c D" . my/rust-asm))
+              ("C-c C-c D" . my/rust-asm)
+              ("C-c C-c g" . my/rust-gdb))
   :custom
   (rustic-lsp-client 'eglot)
   (rustic-lsp-server 'rust-analyzer)
