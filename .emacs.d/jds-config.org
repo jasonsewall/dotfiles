@@ -331,6 +331,52 @@ modern Emacs since early-init runs on its own).
 (require 'early-init (expand-file-name "early-init" user-emacs-directory))
 #+end_src
 
+This config targets Emacs 30+ (built-in =which-key=, modern
+=treesit=, etc.). Warn loudly on older versions so errors further
+down aren't mysterious.
+
+#+begin_src emacs-lisp
+  (defconst jds/minimum-emacs-version "30.1"
+    "Oldest Emacs this config is written for.")
+
+  (when (version< emacs-version jds/minimum-emacs-version)
+    (display-warning
+     'jds-config
+     (format "This config targets Emacs %s+, but this is Emacs %s.
+Expect errors from packages that assume newer built-ins.
+Upgrade Emacs (on Ubuntu: build from source or use a PPA)."
+             jds/minimum-emacs-version emacs-version)
+     :error))
+#+end_src
+
+WSLg syncs the X11 clipboard to Windows on its own, but not the
+pgtk/Wayland one, and a terminal (=emacs -nw=) frame has no clipboard
+link at all. For those, send every Emacs copy to =clip.exe= as well.
+UTF-16 with a BOM keeps non-ASCII text intact; destination 0 means
+don't wait for clip.exe.
+
+clip.exe leaves that BOM (U+FEFF, invisible) on the Windows clipboard,
+and it comes back on paste, piling up one per round trip. Strip it
+from everything yanked or pasted.
+
+#+begin_src emacs-lisp
+  (when (executable-find "clip.exe")
+    (defun jds/wsl-copy-to-windows (text)
+      "Also put TEXT on the Windows clipboard via clip.exe.
+Skipped on X11 frames, where WSLg already syncs the clipboard."
+      (unless (eq (framep (selected-frame)) 'x)
+        (let ((coding-system-for-write 'utf-16le-with-signature))
+          (with-temp-buffer
+            (insert text)
+            (call-process-region (point-min) (point-max) "clip.exe" nil 0)))))
+    (advice-add 'gui-select-text :after #'jds/wsl-copy-to-windows))
+
+  (defun jds/strip-bom (text)
+    "Remove U+FEFF byte-order marks from yanked TEXT."
+    (string-replace "\uFEFF" "" text))
+  (add-hook 'yank-transform-functions #'jds/strip-bom)
+#+end_src
+
 Auto-tangle this file on save so I never have to remember =C-c C-v t=.
 
 #+begin_src emacs-lisp
@@ -482,6 +528,8 @@ org recipe.  This has to run before any package that depends on org.
 #+BEGIN_SRC emacs-lisp
   (straight-use-package
    '(org :host github :repo "emacs-straight/org-mode"))
+  (with-eval-after-load 'org
+    (require 'org-archive))
 #+END_SRC
 
 
@@ -617,7 +665,9 @@ daemon launches where =window-system= is nil at init time.
 
 ** General configuration
 *** Fonts
+#+begin_src emacs-lisp
 (set-frame-font "Hack" nil t)
+#+end_src
 *** Hydra
 Keybinding craziness
 #+begin_src emacs-lisp
@@ -1286,8 +1336,9 @@ straight tree instead of Emacs's own =lisp/=. Fix with
   (defun jds/check-shadowed-builtins ()
     "Warn if straight-managed copies shadow libraries built into Emacs."
     (let (shadowed)
-      (dolist (lib '("eglot" "flymake" "project" "xref" "eldoc" "jsonrpc"
-                     "seq" "map" "tramp" "which-key"))
+      (dolist (lib `("eglot" "flymake" "project" "xref" "eldoc" "jsonrpc"
+                     "seq" "map" "tramp"
+                     ,@(when (>= emacs-major-version 30) '("which-key"))))
         (let ((file (locate-library lib)))
           (when (and file (string-match-p "/straight/" file))
             (push (format "%s (%s)" lib (abbreviate-file-name file)) shadowed))))
@@ -1565,8 +1616,11 @@ Use arrow keys to switch windows.
 
 *** Which Key
 #+begin_src emacs-lisp
+  ;; Built in since Emacs 30; fetch it with straight only on older Emacs.
+  (when (< emacs-major-version 30)
+    (straight-use-package 'which-key))
   (use-package which-key
-    :straight (:type built-in)   ; built in since Emacs 30
+    :straight (:type built-in)
     :init (which-key-mode))
 #+end_src
 

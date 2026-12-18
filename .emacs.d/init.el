@@ -1,6 +1,34 @@
 ;;; -*- lexical-binding: t; -*-
 (require 'early-init (expand-file-name "early-init" user-emacs-directory))
 
+(defconst jds/minimum-emacs-version "30.1"
+  "Oldest Emacs this config is written for.")
+
+(when (version< emacs-version jds/minimum-emacs-version)
+  (display-warning
+   'jds-config
+   (format "This config targets Emacs %s+, but this is Emacs %s.
+Expect errors from packages that assume newer built-ins.
+Upgrade Emacs (on Ubuntu: build from source or use a PPA)."
+           jds/minimum-emacs-version emacs-version)
+   :error))
+
+(when (executable-find "clip.exe")
+  (defun jds/wsl-copy-to-windows (text)
+    "Also put TEXT on the Windows clipboard via clip.exe.
+Skipped on X11 frames, where WSLg already syncs the clipboard."
+    (unless (eq (framep (selected-frame)) 'x)
+      (let ((coding-system-for-write 'utf-16le-with-signature))
+        (with-temp-buffer
+          (insert text)
+          (call-process-region (point-min) (point-max) "clip.exe" nil 0)))))
+  (advice-add 'gui-select-text :after #'jds/wsl-copy-to-windows))
+
+(defun jds/strip-bom (text)
+  "Remove U+FEFF byte-order marks from yanked TEXT."
+  (string-replace "\uFEFF" "" text))
+(add-hook 'yank-transform-functions #'jds/strip-bom)
+
 (defun jds/tangle-jds-config-on-save ()
   "Tangle `jds-config.org' when it is saved."
   (when (equal (buffer-file-name)
@@ -54,25 +82,25 @@ into their parent. Returns nil if the section can't be found."
                                          (nreverse current) " ")
                               bullets)
                         (setq current nil))))
-            (forward-line 1)
-            (catch 'done
-              (while (not (eobp))
-                (let ((line (buffer-substring-no-properties
-                             (line-beginning-position)
-                             (line-end-position))))
-                  (cond
-                   ((string-match "\\`\\* " line)   ; next top-level
-                    (flush) (throw 'done nil))
-                   ((string-match "\\`- " line)     ; new bullet
-                    (flush)
-                    (setq current (list (substring line 2))))
-                   ((and current (string-match "\\`[ \t]" line))
-                    (push (string-trim line) current))
-                   ((string-empty-p (string-trim line))
-                    (flush))
-                   (t (flush))))
-                (forward-line 1))
-              (flush)))
+		   (forward-line 1)
+		   (catch 'done
+		     (while (not (eobp))
+                       (let ((line (buffer-substring-no-properties
+				    (line-beginning-position)
+				    (line-end-position))))
+			 (cond
+			  ((string-match "\\`\\* " line)   ; next top-level
+			   (flush) (throw 'done nil))
+			  ((string-match "\\`- " line)     ; new bullet
+			   (flush)
+			   (setq current (list (substring line 2))))
+			  ((and current (string-match "\\`[ \t]" line))
+			   (push (string-trim line) current))
+			  ((string-empty-p (string-trim line))
+			   (flush))
+			  (t (flush))))
+                       (forward-line 1))
+		     (flush)))
           (nreverse bullets))))))
 
 (defun jds/tip ()
@@ -110,6 +138,8 @@ into their parent. Returns nil if the section can't be found."
 
 (straight-use-package
  '(org :host github :repo "emacs-straight/org-mode"))
+(with-eval-after-load 'org
+  (require 'org-archive))
 
 (require 'server)
 (unless (server-running-p)
@@ -182,6 +212,8 @@ into their parent. Returns nil if the section can't be found."
     (add-to-list 'exec-path-from-shell-variables var))
   (exec-path-from-shell-initialize))
 
+(set-frame-font "Hack" nil t)
+
 (use-package hydra
   :straight t)
 
@@ -252,11 +284,11 @@ flymake diagnostic anywhere between =line-beginning-position= and
 (setq desktop-restore-eager 10)
 
 (defhydra hydra-desktop (:color blue)
-          "desktop"
-          ("c" desktop-clear "clear")
-          ("s" desktop-save "save")
-          ("r" desktop-revert "revert")
-          ("d" desktop-change-dir "dir"))
+	  "desktop"
+	  ("c" desktop-clear "clear")
+	  ("s" desktop-save "save")
+	  ("r" desktop-revert "revert")
+	  ("d" desktop-change-dir "dir"))
 
 (when window-system
   (global-unset-key "\C-z"))
@@ -274,7 +306,7 @@ flymake diagnostic anywhere between =line-beginning-position= and
 (use-package ace-window
   :straight t)
 (defhydra hydra-window (global-map "C-x w")
-          "
+	  "
 Movement^^        ^Split^         ^Switch^      ^Resize^
 ----------------------------------------------------------------
 _h_ ←         _v_ertical      _b_uffer        _q_ X←
@@ -284,54 +316,54 @@ _l_ →         _Z_ reset       _s_wap      _r_ X→
 _F_ollow        _D_lt Other     _S_ave      max_i_mize
 _SPC_ cancel    _o_nly this     _d_elete
 "
-          ("h" windmove-left )
-          ("j" windmove-down )
-          ("k" windmove-up )
-          ("l" windmove-right )
-          ("q" hydra-move-splitter-left)
-          ("w" hydra-move-splitter-down)
-          ("e" hydra-move-splitter-up)
-          ("r" hydra-move-splitter-right)
-          ("F" follow-mode)
-          ("a" (lambda ()
-                 (interactive)
-                 (ace-window 1)
-                 (add-hook 'ace-window-end-once-hook
-                           'hydra-window/body))
-           )
-          ("v" (lambda ()
-                 (interactive)
-                 (split-window-right)
-                 (windmove-right))
-           )
-          ("x" (lambda ()
-                 (interactive)
-                 (split-window-below)
-                 (windmove-down))
-           )
-          ("s" (lambda ()
-                 (interactive)
-                 (ace-window 4)
-                 (add-hook 'ace-window-end-once-hook
-                           'hydra-window/body)))
-          ("S" save-buffer)
-          ("d" delete-window)
-          ("D" (lambda ()
-                 (interactive)
-                 (ace-window 16)
-                 (add-hook 'ace-window-end-once-hook
-                           'hydra-window/body))
-           )
-          ("b" switch-to-buffer :exit t)
-          ("f" find-file :exit t)
-          ("o" delete-other-windows)
-          ("i" ace-maximize-window)
-          ("z" (progn
-                 (winner-undo)
-                 (setq this-command 'winner-undo))
-           )
-          ("Z" winner-redo)
-          ("SPC" nil))
+	  ("h" windmove-left )
+	  ("j" windmove-down )
+	  ("k" windmove-up )
+	  ("l" windmove-right )
+	  ("q" hydra-move-splitter-left)
+	  ("w" hydra-move-splitter-down)
+	  ("e" hydra-move-splitter-up)
+	  ("r" hydra-move-splitter-right)
+	  ("F" follow-mode)
+	  ("a" (lambda ()
+		 (interactive)
+		 (ace-window 1)
+		 (add-hook 'ace-window-end-once-hook
+			   'hydra-window/body))
+	   )
+	  ("v" (lambda ()
+		 (interactive)
+		 (split-window-right)
+		 (windmove-right))
+	   )
+	  ("x" (lambda ()
+		 (interactive)
+		 (split-window-below)
+		 (windmove-down))
+	   )
+	  ("s" (lambda ()
+		 (interactive)
+		 (ace-window 4)
+		 (add-hook 'ace-window-end-once-hook
+			   'hydra-window/body)))
+	  ("S" save-buffer)
+	  ("d" delete-window)
+	  ("D" (lambda ()
+		 (interactive)
+		 (ace-window 16)
+		 (add-hook 'ace-window-end-once-hook
+			   'hydra-window/body))
+	   )
+	  ("b" switch-to-buffer :exit t)
+	  ("f" find-file :exit t)
+	  ("o" delete-other-windows)
+	  ("i" ace-maximize-window)
+	  ("z" (progn
+		 (winner-undo)
+		 (setq this-command 'winner-undo))
+	   )
+	  ("Z" winner-redo)
+	  ("SPC" nil))
 
 ;;; -*- lexical-binding: t; -*-
 
@@ -437,8 +469,8 @@ _SPC_ cancel    _o_nly this     _d_elete
   :straight t
   :after vertico
   :demand t                     ; :demand applies to :bind but not
-                                        ; :after.  We want to eagerly load
-                                        ; marginalia once vertico is loaded.
+					; :after.  We want to eagerly load
+					; marginalia once vertico is loaded.
   :bind (:map minibuffer-local-map
               ("C-o" . marginalia-cycle))
   :config (marginalia-mode 1))
@@ -725,8 +757,9 @@ _SPC_ cancel    _o_nly this     _d_elete
 (defun jds/check-shadowed-builtins ()
   "Warn if straight-managed copies shadow libraries built into Emacs."
   (let (shadowed)
-    (dolist (lib '("eglot" "flymake" "project" "xref" "eldoc" "jsonrpc"
-                   "seq" "map" "tramp" "which-key"))
+    (dolist (lib `("eglot" "flymake" "project" "xref" "eldoc" "jsonrpc"
+                   "seq" "map" "tramp"
+                   ,@(when (>= emacs-major-version 30) '("which-key"))))
       (let ((file (locate-library lib)))
         (when (and file (string-match-p "/straight/" file))
           (push (format "%s (%s)" lib (abbreviate-file-name file)) shadowed))))
@@ -759,8 +792,8 @@ _SPC_ cancel    _o_nly this     _d_elete
   :init (setq tramp-unified-filename t))
 
 (add-hook 'term-mode-hook
-          (lambda ()
-            (setq term-buffer-maximum-size 100000)))
+	  (lambda ()
+	    (setq term-buffer-maximum-size 100000)))
 
 ;; Use this for remote so I can specify command line arguments
 (defun my/remote-term (new-buffer-name cmd &rest switches)
@@ -847,22 +880,22 @@ _SPC_ cancel    _o_nly this     _d_elete
 (use-package avy
   :straight t
   :init (defhydra hydra-avy (global-map "M-g" :color blue)
-                  "avy-goto"
-                  ("c" avy-goto-char "char")
-                  ("C" avy-goto-char-2 "char-2")
-                  ("w" avy-goto-word-1 "word")
-                  ("s" avy-goto-subword-1 "subword")
-                  ("u" link-hint-open-link "open-URI")
-                  ("U" link-hint-copy-link "copy-URI"))
+		  "avy-goto"
+		  ("c" avy-goto-char "char")
+		  ("C" avy-goto-char-2 "char-2")
+		  ("w" avy-goto-word-1 "word")
+		  ("s" avy-goto-subword-1 "subword")
+		  ("u" link-hint-open-link "open-URI")
+		  ("U" link-hint-copy-link "copy-URI"))
   :bind (("M-g g" . avy-goto-line)))
 
 (defhydra hydra-goto-line (goto-map ""
-                                    :pre (display-line-numbers-mode 1)
-                                    :post (display-line-numbers-mode -1))
-          "goto-line"
-          ("g" goto-line "go")
-          ("m" set-mark-command "mark" :bind nil)
-          ("q" nil "quit"))
+				    :pre (display-line-numbers-mode 1)
+				    :post (display-line-numbers-mode -1))
+	  "goto-line"
+	  ("g" goto-line "go")
+	  ("m" set-mark-command "mark" :bind nil)
+	  ("q" nil "quit"))
 
 (global-set-key (kbd "<f10>") #'consult-menu-bar)
 
@@ -934,8 +967,11 @@ point reaches the beginning or end of the buffer, stop there."
   :straight t
   :init (yas-global-mode 1))
 
+;; Built in since Emacs 30; fetch it with straight only on older Emacs.
+(when (< emacs-major-version 30)
+  (straight-use-package 'which-key))
 (use-package which-key
-  :straight (:type built-in)   ; built in since Emacs 30
+  :straight (:type built-in)
   :init (which-key-mode))
 
 (use-package aggressive-indent
@@ -944,7 +980,7 @@ point reaches the beginning or end of the buffer, stop there."
 (use-package multiple-cursors
   :straight t
   :init (defhydra multiple-cursors-hydra (global-map "C-x m")
-                  "
+		  "
      ^Up^            ^Down^        ^Other^
 ----------------------------------------------
 [_p_]   Next    [_n_]   Next    [_l_] Edit lines
@@ -955,24 +991,24 @@ point reaches the beginning or end of the buffer, stop there."
 ^ ^             ^ ^             [_s_] Sort regions
 ^ ^             ^ ^             [_q_] Quit
 "
-                  ("i" mc/insert-numbers)
-                  ("h" mc-hide-unmatched-lines-mode)
-                  ("s" mc/sort-regions)
-                  ("l" mc/edit-lines :exit t)
-                  ("a" mc/mark-all-like-this :exit t)
-                  ("n" mc/mark-next-like-this)
-                  ("N" mc/skip-to-next-like-this)
-                  ("M-n" mc/unmark-next-like-this)
-                  ("p" mc/mark-previous-like-this)
-                  ("P" mc/skip-to-previous-like-this)
-                  ("M-p" mc/unmark-previous-like-this)
-                  ("r" mc/mark-all-in-region-regexp :exit t)
-                  ("q" nil))
+		  ("i" mc/insert-numbers)
+		  ("h" mc-hide-unmatched-lines-mode)
+		  ("s" mc/sort-regions)
+		  ("l" mc/edit-lines :exit t)
+		  ("a" mc/mark-all-like-this :exit t)
+		  ("n" mc/mark-next-like-this)
+		  ("N" mc/skip-to-next-like-this)
+		  ("M-n" mc/unmark-next-like-this)
+		  ("p" mc/mark-previous-like-this)
+		  ("P" mc/skip-to-previous-like-this)
+		  ("M-p" mc/unmark-previous-like-this)
+		  ("r" mc/mark-all-in-region-regexp :exit t)
+		  ("q" nil))
   :bind (("C-^" . set-rectangular-region-anchor)
-         ("M-3" . mc/mark-next-like-this)
-         ("M-4" . mc/mark-previous-like-this)
-         ("M-#" . mc/unmark-next-like-this)
-         ("M-$" . mc/unmark-previous-like-this)))
+	 ("M-3" . mc/mark-next-like-this)
+	 ("M-4" . mc/mark-previous-like-this)
+	 ("M-#" . mc/unmark-next-like-this)
+	 ("M-$" . mc/unmark-previous-like-this)))
 
 (use-package expand-region
   :straight t
@@ -1061,30 +1097,30 @@ point reaches the beginning or end of the buffer, stop there."
 (use-package compile
   :straight (:type built-in)
   :init (progn
-          (add-hook 'c-mode-common-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-          (add-hook 'fortran-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-          (add-hook 'f90-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-          (add-hook 'makefile-gmake-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
-          (add-hook 'compilation-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile))))
+	  (add-hook 'c-mode-common-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+	  (add-hook 'fortran-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+	  (add-hook 'f90-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+	  (add-hook 'makefile-gmake-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile)))
+	  (add-hook 'compilation-mode-hook (lambda () (local-set-key "\C-c\C-m" 'compile))))
   (setq compilation-scroll-output 'first-error))
 
 (defhydra hydra-next-error
-          (global-map "C-x")
-          "
+	  (global-map "C-x")
+	  "
 Compilation errors:
 _j_: next error        _h_: first error    _q_uit
 _k_: previous error    _l_: last error
 "
-          ("`" next-error     nil)
-          ("j" next-error     nil :bind nil)
-          ("k" previous-error nil :bind nil)
-          ("h" first-error    nil :bind nil)
-          ("l" (condition-case err
-                   (while t
-                     (next-error))
-                 (user-error nil))
-           nil :bind nil)
-          ("q" nil            nil :color blue))
+	  ("`" next-error     nil)
+	  ("j" next-error     nil :bind nil)
+	  ("k" previous-error nil :bind nil)
+	  ("h" first-error    nil :bind nil)
+	  ("l" (condition-case err
+		   (while t
+		     (next-error))
+		 (user-error nil))
+	   nil :bind nil)
+	  ("q" nil            nil :color blue))
 
 (defvar jds/jinx-available
   (and (executable-find "pkg-config")
@@ -1677,7 +1713,7 @@ With prefix arg CHOOSE-FORMAT, pick asm / LLVM IR / MIR / llvm-mca."
 (use-package cuda-mode
   :straight t
   :init (progn
-          (add-to-list 'auto-mode-alist '("\\.cuh\\'" . cuda-mode))))
+	  (add-to-list 'auto-mode-alist '("\\.cuh\\'" . cuda-mode))))
 
 (add-hook 'cuda-mode-hook #'eglot-ensure)
 
